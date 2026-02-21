@@ -83,7 +83,6 @@ export class NightScene extends Phaser.Scene {
   private readonly bulletSpeed = 420;
   private readonly fireIntervalMs = 110;
   private readonly nightDurationSec = 45;
-  private readonly maxPlayerHp = 100;
   private readonly touchCooldownMs = 500;
   private readonly ultimateEnergyCost = 10;
   private readonly pickupRadius = 52;
@@ -97,6 +96,7 @@ export class NightScene extends Phaser.Scene {
   private spawnAccumulatorMs = 0;
 
   private playerHp = 100;
+  private maxPlayerHp = 100;
   private kills = 0;
   private loot = {
     gold: 0,
@@ -112,6 +112,7 @@ export class NightScene extends Phaser.Scene {
   create(): void {
     this.leftTime = this.nightDurationSec;
     this.ended = false;
+    this.maxPlayerHp = this.getMaxPlayerHp();
     this.playerHp = this.maxPlayerHp;
     this.kills = 0;
     this.lastShotAt = 0;
@@ -284,7 +285,7 @@ export class NightScene extends Phaser.Scene {
       return;
     }
 
-    if (this.time.now - this.lastShotAt < this.fireIntervalMs) {
+    if (this.time.now - this.lastShotAt < this.getFireIntervalMs()) {
       return;
     }
 
@@ -294,7 +295,7 @@ export class NightScene extends Phaser.Scene {
       body: bulletBody,
       vx: Math.cos(angle) * this.bulletSpeed,
       vy: Math.sin(angle) * this.bulletSpeed,
-      damage: 1,
+      damage: this.getBulletDamage(),
     });
     this.lastShotAt = this.time.now;
   }
@@ -313,7 +314,7 @@ export class NightScene extends Phaser.Scene {
 
     for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
       const enemy = this.enemies[i];
-      enemy.hp -= 5;
+      enemy.hp -= this.getUltimateDamage();
       if (enemy.hp <= 0) {
         this.killEnemyAt(i);
       }
@@ -751,6 +752,27 @@ export class NightScene extends Phaser.Scene {
 
   private getUltimateCharge(): number {
     return this.loot.energy % this.ultimateEnergyCost;
+  }
+
+  private getFireIntervalMs(): number {
+    const lv = gameState.snapshot.airship.rateLv;
+    const factor = Math.max(0.55, 1 - lv * 0.08);
+    return Math.floor(this.fireIntervalMs * factor);
+  }
+
+  private getBulletDamage(): number {
+    const lv = gameState.snapshot.airship.firepowerLv;
+    return 1 + lv * 0.25;
+  }
+
+  private getUltimateDamage(): number {
+    const lv = gameState.snapshot.airship.firepowerLv;
+    return 5 + lv;
+  }
+
+  private getMaxPlayerHp(): number {
+    const lv = gameState.snapshot.airship.hullLv;
+    return 100 + lv * 12;
   }
 
   private finishNight(wonByTime: boolean): void {

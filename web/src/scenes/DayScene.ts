@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { gameState } from '../core/GameState';
 
 type Preference = '实惠' | '大份' | '稀有';
+type SeatState = 'free' | 'waiting_food' | 'eating' | 'dirty';
+type WaiterTaskType = 'delivery' | 'cleaning';
 
 interface Recipe {
   id: string;
@@ -22,27 +24,35 @@ interface Customer {
   baseMood: number;
   arrivedAtMs: number;
   dish: Recipe;
-  seatIndex?: number;
+}
+
+interface Seat {
+  index: number;
+  state: SeatState;
+  customer?: Customer;
+  eatingLeftMs: number;
+  eatingTotalMs: number;
+  moodAtServe: number;
 }
 
 interface CookingTask {
   customer: Customer;
-  leftMs: number;
-  totalMs: number;
-}
-
-interface DeliveryTask {
-  customer: Customer;
-  leftMs: number;
-  totalMs: number;
-}
-
-interface EatingTask {
-  customer: Customer;
   seatIndex: number;
   leftMs: number;
   totalMs: number;
-  moodAtServe: number;
+}
+
+interface WaiterTask {
+  type: WaiterTaskType;
+  seatIndex: number;
+  customerId?: number;
+  leftMs: number;
+  totalMs: number;
+}
+
+interface WorkerSlot<T> {
+  index: number;
+  task?: T;
 }
 
 const RECIPES: Recipe[] = [
@@ -87,203 +97,205 @@ const RECIPES: Recipe[] = [
 const PREFERENCES: Preference[] = ['实惠', '大份', '稀有'];
 
 export class DayScene extends Phaser.Scene {
-  private infoText!: Phaser.GameObjects.Text;
-  private pipelineText!: Phaser.GameObjects.Text;
-  private menuText!: Phaser.GameObjects.Text;
-  private logText!: Phaser.GameObjects.Text;
   private timerText!: Phaser.GameObjects.Text;
-  private operationPanelGraphics!: Phaser.GameObjects.Graphics;
-  private operationPanelText!: Phaser.GameObjects.Text;
+  private headlineText!: Phaser.GameObjects.Text;
+  private uiGraphics!: Phaser.GameObjects.Graphics;
+  private labels: Phaser.GameObjects.Text[] = [];
+  private pauseOverlay!: Phaser.GameObjects.Container;
+  private pauseInfoText!: Phaser.GameObjects.Text;
 
   private readonly businessDurationMs = 45_000;
-  private readonly moodLossPerSec = 3.4;
-  private readonly deliveryMs = 1300;
+  private readonly moodLossPerSecBase = 3.4;
+  private readonly deliveryMsBase = 1300;
+  private readonly cleaningMsBase = 1600;
 
   private elapsedMs = 0;
   private nextArrivalAtMs = 0;
   private closed = false;
   private finished = false;
+  private isPaused = false;
   private customerSeq = 1;
 
   private waitingQueue: Customer[] = [];
-  private seatedWaiting: Customer[] = [];
-  private kitchenQueue: Customer[] = [];
-  private cooking: CookingTask[] = [];
-  private deliveryQueue: Customer[] = [];
-  private delivering: DeliveryTask[] = [];
-  private eating: EatingTask[] = [];
+  private kitchenQueue: Array<{ customer: Customer; seatIndex: number }> = [];
+  private readyForDelivery: Array<{ customer: Customer; seatIndex: number }> = [];
+  private cleaningQueue: number[] = [];
+
+  private chefSlots: WorkerSlot<CookingTask>[] = [];
+  private waiterSlots: WorkerSlot<WaiterTask>[] = [];
+  private seats: Seat[] = [];
 
   private revenue = 0;
   private costIngredient = 0;
   private costRare = 0;
   private served = 0;
   private left = 0;
-  private logLines: string[] = [];
-
   private menuEnabled = [true, true, true];
+  private logLines: string[] = [];
 
   constructor() {
     super('Day');
   }
 
   create(): void {
-    const { width } = this.scale;
-
-    this.elapsedMs = 0;
-    this.nextArrivalAtMs = Phaser.Math.Between(800, 1500);
-    this.closed = false;
-    this.finished = false;
-    this.customerSeq = 1;
-
-    this.waitingQueue = [];
-    this.seatedWaiting = [];
-    this.kitchenQueue = [];
-    this.cooking = [];
-    this.deliveryQueue = [];
-    this.delivering = [];
-    this.eating = [];
-
-    this.revenue = 0;
-    this.costIngredient = 0;
-    this.costRare = 0;
-    this.served = 0;
-    this.left = 0;
-    this.logLines = ['开店准备完成。顾客将自动入店点餐。'];
-
-    this.add.text(16, 12, `白天经营 - 第 ${gameState.snapshot.day} 天`, {
-      fontFamily: 'monospace',
-      fontSize: '18px',
-      color: '#fff6d8',
-    });
-
-    this.timerText = this.add.text(width - 240, 14, '', {
-      fontFamily: 'monospace',
-      fontSize: '16px',
-      color: '#f8f8f2',
-    });
-
-    this.infoText = this.add.text(16, 44, '', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#f8f8f2',
-      lineSpacing: 4,
-    });
-
-    this.pipelineText = this.add.text(16, 130, '', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#c9ffcb',
-      lineSpacing: 4,
-    });
-
-    this.menuText = this.add.text(16, 232, '', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#f8f8f2',
-      lineSpacing: 4,
-    });
-
-    this.logText = this.add.text(16, 348, '', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#ffd166',
-      lineSpacing: 4,
-      wordWrap: { width: 520 },
-    });
-
-    this.add.text(560, 44, '岗位与就餐位进度', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#9cc0ff',
-    });
-    this.operationPanelGraphics = this.add.graphics();
-    this.operationPanelText = this.add.text(560, 76, '', {
-      fontFamily: 'monospace',
-      fontSize: '12px',
-      color: '#e5e7eb',
-      lineSpacing: 8,
-    });
-
-    this.add.text(16, 504, '[1][2][3] 菜单开关  |  [Enter] 提前打烊', {
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#9cc0ff',
-    });
-
-    this.input.keyboard?.on('keydown-ONE', () => this.toggleMenu(0));
-    this.input.keyboard?.on('keydown-TWO', () => this.toggleMenu(1));
-    this.input.keyboard?.on('keydown-THREE', () => this.toggleMenu(2));
-    this.input.keyboard?.on('keydown-ENTER', () => this.beginClosing(true));
-
-    this.refreshHud();
+    this.resetRunState();
+    this.setupUi();
+    this.bindInput();
+    this.refreshUi();
   }
 
   update(_time: number, delta: number): void {
-    if (this.finished) {
+    if (this.finished || this.isPaused) {
       return;
     }
 
     this.elapsedMs += delta;
-
     if (!this.closed && this.elapsedMs >= this.businessDurationMs) {
       this.beginClosing(false);
     }
 
     if (!this.closed) {
       this.processArrivals();
-      this.seatCustomers();
-      this.startCooking();
-      this.startDelivery();
+      this.assignWaitingToSeats();
+      this.assignChefTasks();
     }
 
-    this.updateCooking(delta);
-    this.updateDelivery(delta);
-    this.updateEating(delta);
+    this.assignWaiterTasks();
+    this.updateChefs(delta);
+    this.assignWaiterTasks();
+    this.updateWaiters(delta);
+    this.updateSeatsEating(delta);
+    this.assignWaiterTasks();
 
-    if (this.closed && this.eating.length === 0) {
+    if (this.closed && this.hasNoActiveDining()) {
       this.finishDay();
       return;
     }
 
-    this.refreshHud();
+    this.refreshUi();
+  }
+
+  private resetRunState(): void {
+    this.elapsedMs = 0;
+    this.nextArrivalAtMs = this.computeNextArrivalDeltaMs();
+    this.closed = false;
+    this.finished = false;
+    this.isPaused = false;
+    this.customerSeq = 1;
+
+    this.waitingQueue = [];
+    this.kitchenQueue = [];
+    this.readyForDelivery = [];
+    this.cleaningQueue = [];
+    this.revenue = 0;
+    this.costIngredient = 0;
+    this.costRare = 0;
+    this.served = 0;
+    this.left = 0;
+    this.logLines = ['营业开始。顾客将自动入店点餐。'];
+
+    this.rebuildStations();
+  }
+
+  private rebuildStations(): void {
+    const shop = gameState.snapshot.shop;
+    this.seats = Array.from({ length: shop.customerSeats }, (_, idx) => ({
+      index: idx,
+      state: 'free',
+      eatingLeftMs: 0,
+      eatingTotalMs: 0,
+      moodAtServe: 0,
+    }));
+    this.chefSlots = Array.from({ length: shop.chefStations }, (_, idx) => ({ index: idx }));
+    this.waiterSlots = Array.from({ length: shop.waiters }, (_, idx) => ({ index: idx }));
+  }
+
+  private setupUi(): void {
+    const { width } = this.scale;
+    this.add.text(16, 12, `白天经营 - 第 ${gameState.snapshot.day} 天`, {
+      fontFamily: 'monospace',
+      fontSize: '18px',
+      color: '#fff6d8',
+    });
+    this.timerText = this.add.text(width - 260, 14, '', {
+      fontFamily: 'monospace',
+      fontSize: '16px',
+      color: '#f8f8f2',
+    });
+    this.headlineText = this.add.text(16, 38, 'Esc/P 暂停（查看经营信息与菜单管理）', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#9cc0ff',
+    });
+
+    this.uiGraphics = this.add.graphics();
+    this.pauseOverlay = this.createPauseOverlay();
+  }
+
+  private bindInput(): void {
+    this.input.keyboard?.on('keydown-ESC', () => this.togglePause());
+    this.input.keyboard?.on('keydown-P', () => this.togglePause());
+    this.input.keyboard?.on('keydown-ENTER', () => this.beginClosing(true));
+    this.input.keyboard?.on('keydown-ONE', () => this.toggleMenuFromPause(0));
+    this.input.keyboard?.on('keydown-TWO', () => this.toggleMenuFromPause(1));
+    this.input.keyboard?.on('keydown-THREE', () => this.toggleMenuFromPause(2));
   }
 
   private processArrivals(): void {
     while (this.elapsedMs >= this.nextArrivalAtMs) {
-      const burst = Phaser.Math.Between(1, 2);
+      const burst = this.computeArrivalBurst();
       for (let i = 0; i < burst; i += 1) {
-        const c = this.createCustomer();
-        if (!c) {
+        const customer = this.createCustomer();
+        if (!customer) {
           this.left += 1;
-          this.pushLog('有顾客看菜单后离开（可做菜品不足）。');
+          this.pushLog('有顾客看菜单后离开（当前菜单无法满足）。');
           continue;
         }
-        this.waitingQueue.push(c);
+        this.waitingQueue.push(customer);
       }
-      this.nextArrivalAtMs += Phaser.Math.Between(1100, 1900);
+      this.nextArrivalAtMs += this.computeNextArrivalDeltaMs();
     }
   }
 
+  private computeTrafficFactor(): number {
+    const shop = gameState.snapshot.shop;
+    const reputationFactor = 0.6 + shop.reputation / 100;
+    const starFactor = 1 + (shop.stars - 1) * 0.12;
+    const expansionFactor = 1 + shop.expansionLevel * 0.15;
+    return Math.max(0.45, reputationFactor * starFactor * expansionFactor);
+  }
+
+  private computeNextArrivalDeltaMs(): number {
+    const factor = this.computeTrafficFactor();
+    const base = Phaser.Math.Between(3200, 5200);
+    return Math.max(900, Math.floor(base / factor));
+  }
+
+  private computeArrivalBurst(): number {
+    const factor = this.computeTrafficFactor();
+    const chanceTwo = Phaser.Math.Clamp((factor - 0.95) * 0.3, 0, 0.4);
+    return Math.random() < chanceTwo ? 2 : 1;
+  }
+
   private createCustomer(): Customer | null {
-    const pref = PREFERENCES[Phaser.Math.Between(0, PREFERENCES.length - 1)];
-    const recipe = this.pickRecipeByPreference(pref);
-    if (!recipe) {
+    const preference = PREFERENCES[Phaser.Math.Between(0, PREFERENCES.length - 1)];
+    const dish = this.pickRecipeByPreference(preference);
+    if (!dish) {
       return null;
     }
-
     return {
       id: this.customerSeq++,
-      preference: pref,
+      preference,
       baseMood: Phaser.Math.Between(76, 98),
       arrivedAtMs: this.elapsedMs,
-      dish: recipe,
+      dish,
     };
   }
 
   private pickRecipeByPreference(pref: Preference): Recipe | null {
     const state = gameState.snapshot;
-    const usedIngredient = this.costIngredient + this.getCookingIngredientUse();
-    const usedRare = this.costRare + this.getCookingRareUse();
+    const usedIngredient = this.costIngredient + this.chefSlots.reduce((sum, slot) => sum + (slot.task?.customer.dish.useIngredients ?? 0), 0);
+    const usedRare = this.costRare + this.chefSlots.reduce((sum, slot) => sum + (slot.task?.customer.dish.useRare ?? 0), 0);
 
     const candidates = RECIPES.filter((recipe, idx) => {
       if (!this.menuEnabled[idx]) {
@@ -293,120 +305,147 @@ export class DayScene extends Phaser.Scene {
       const leftR = state.rareIngredients - usedRare;
       return leftI >= recipe.useIngredients && leftR >= recipe.useRare;
     });
-
     if (candidates.length === 0) {
       return null;
     }
 
     const scored = candidates.map((recipe) => ({
       recipe,
-      score: recipe.tags.includes(pref) ? 100 + recipe.basePrice : recipe.basePrice,
+      score: (recipe.tags.includes(pref) ? 100 : 0) + recipe.basePrice,
     }));
     scored.sort((a, b) => b.score - a.score);
     return scored[0].recipe;
   }
 
-  private seatCustomers(): void {
-    const seats = gameState.snapshot.shop.customerSeats;
-    while (this.getOccupiedSeatCount() < seats && this.waitingQueue.length > 0) {
-      const customer = this.waitingQueue.shift()!;
-      const seatIndex = this.findFreeSeatIndex(seats);
-      if (seatIndex < 0) {
-        this.waitingQueue.unshift(customer);
+  private assignWaitingToSeats(): void {
+    for (const seat of this.seats) {
+      if (seat.state !== 'free') {
+        continue;
+      }
+      const customer = this.waitingQueue.shift();
+      if (!customer) {
         break;
       }
-      customer.seatIndex = seatIndex;
-      this.seatedWaiting.push(customer);
-      this.kitchenQueue.push(customer);
+      seat.state = 'waiting_food';
+      seat.customer = customer;
+      this.kitchenQueue.push({ customer, seatIndex: seat.index });
     }
   }
 
-  private startCooking(): void {
-    const chefStations = gameState.snapshot.shop.chefStations;
+  private assignChefTasks(): void {
+    for (const slot of this.chefSlots) {
+      if (slot.task || this.kitchenQueue.length === 0) {
+        continue;
+      }
+      const next = this.kitchenQueue.shift()!;
+      slot.task = {
+        customer: next.customer,
+        seatIndex: next.seatIndex,
+        leftMs: this.getCookMs(next.customer.dish.cookMs),
+        totalMs: this.getCookMs(next.customer.dish.cookMs),
+      };
+    }
+  }
 
-    while (this.cooking.length < chefStations && this.kitchenQueue.length > 0) {
-      const customer = this.kitchenQueue.shift()!;
-      this.cooking.push({
-        customer,
-        leftMs: customer.dish.cookMs,
-        totalMs: customer.dish.cookMs,
+  private assignWaiterTasks(): void {
+    for (const slot of this.waiterSlots) {
+      if (slot.task) {
+        continue;
+      }
+      if (this.readyForDelivery.length > 0) {
+        const next = this.readyForDelivery.shift()!;
+        slot.task = {
+          type: 'delivery',
+          seatIndex: next.seatIndex,
+          customerId: next.customer.id,
+          leftMs: this.getDeliveryMs(),
+          totalMs: this.getDeliveryMs(),
+        };
+        continue;
+      }
+      if (this.cleaningQueue.length > 0) {
+        const seatIndex = this.cleaningQueue.shift()!;
+        slot.task = {
+          type: 'cleaning',
+          seatIndex,
+          leftMs: this.getCleaningMs(),
+          totalMs: this.getCleaningMs(),
+        };
+      }
+    }
+  }
+
+  private updateChefs(delta: number): void {
+    for (const slot of this.chefSlots) {
+      if (!slot.task) {
+        continue;
+      }
+      slot.task.leftMs -= delta;
+      if (slot.task.leftMs > 0) {
+        continue;
+      }
+      this.costIngredient += slot.task.customer.dish.useIngredients;
+      this.costRare += slot.task.customer.dish.useRare;
+      this.readyForDelivery.push({
+        customer: slot.task.customer,
+        seatIndex: slot.task.seatIndex,
       });
+      slot.task = undefined;
     }
   }
 
-  private updateCooking(delta: number): void {
-    for (let i = this.cooking.length - 1; i >= 0; i -= 1) {
-      const task = this.cooking[i];
-      task.leftMs -= delta;
-      if (task.leftMs > 0) {
+  private updateWaiters(delta: number): void {
+    for (const slot of this.waiterSlots) {
+      if (!slot.task) {
+        continue;
+      }
+      slot.task.leftMs -= delta;
+      if (slot.task.leftMs > 0) {
         continue;
       }
 
-      this.cooking.splice(i, 1);
-      this.costIngredient += task.customer.dish.useIngredients;
-      this.costRare += task.customer.dish.useRare;
-      this.deliveryQueue.push(task.customer);
+      if (slot.task.type === 'delivery') {
+        const seat = this.seats[slot.task.seatIndex];
+        const customer = seat.customer;
+        if (seat && seat.state === 'waiting_food' && customer && customer.id === slot.task.customerId) {
+          seat.state = 'eating';
+          seat.eatingTotalMs = Phaser.Math.Between(customer.dish.eatMsMin, customer.dish.eatMsMax);
+          seat.eatingLeftMs = seat.eatingTotalMs;
+          const waitSec = (this.elapsedMs - customer.arrivedAtMs) / 1000;
+          seat.moodAtServe = Phaser.Math.Clamp(customer.baseMood - waitSec * this.getMoodLossPerSec(), 25, 100);
+        }
+      } else {
+        const seat = this.seats[slot.task.seatIndex];
+        if (seat && seat.state === 'dirty') {
+          seat.state = 'free';
+          seat.customer = undefined;
+          seat.eatingLeftMs = 0;
+          seat.eatingTotalMs = 0;
+          seat.moodAtServe = 0;
+        }
+      }
+      slot.task = undefined;
     }
   }
 
-  private startDelivery(): void {
-    const waiterCount = gameState.snapshot.shop.waiters;
-
-    while (this.delivering.length < waiterCount && this.deliveryQueue.length > 0) {
-      const customer = this.deliveryQueue.shift()!;
-      this.delivering.push({
-        customer,
-        leftMs: this.deliveryMs,
-        totalMs: this.deliveryMs,
-      });
-    }
-  }
-
-  private updateDelivery(delta: number): void {
-    for (let i = this.delivering.length - 1; i >= 0; i -= 1) {
-      const task = this.delivering[i];
-      task.leftMs -= delta;
-      if (task.leftMs > 0) {
+  private updateSeatsEating(delta: number): void {
+    for (const seat of this.seats) {
+      if (seat.state !== 'eating' || !seat.customer) {
+        continue;
+      }
+      seat.eatingLeftMs -= delta;
+      if (seat.eatingLeftMs > 0) {
         continue;
       }
 
-      this.delivering.splice(i, 1);
-      const seatedIdx = this.seatedWaiting.findIndex((c) => c.id === task.customer.id);
-      if (seatedIdx >= 0) {
-        this.seatedWaiting.splice(seatedIdx, 1);
-      }
-      const seatIndex = task.customer.seatIndex;
-      if (seatIndex === undefined) {
-        continue;
-      }
-
-      const waitSec = (this.elapsedMs - task.customer.arrivedAtMs) / 1000;
-      const moodAtServe = Phaser.Math.Clamp(task.customer.baseMood - waitSec * this.moodLossPerSec, 25, 100);
-      this.eating.push({
-        customer: task.customer,
-        seatIndex,
-        leftMs: Phaser.Math.Between(task.customer.dish.eatMsMin, task.customer.dish.eatMsMax),
-        totalMs: 0,
-        moodAtServe,
-      });
-      this.eating[this.eating.length - 1].totalMs = this.eating[this.eating.length - 1].leftMs;
-    }
-  }
-
-  private updateEating(delta: number): void {
-    for (let i = this.eating.length - 1; i >= 0; i -= 1) {
-      const task = this.eating[i];
-      task.leftMs -= delta;
-      if (task.leftMs > 0) {
-        continue;
-      }
-
-      this.eating.splice(i, 1);
-      this.served += 1;
-      const factor = 0.55 + task.moodAtServe / 200;
-      const earned = Math.max(1, Math.round(task.customer.dish.basePrice * factor));
+      const factor = 0.55 + seat.moodAtServe / 200;
+      const earned = Math.max(1, Math.round(seat.customer.dish.basePrice * factor));
       this.revenue += earned;
-      task.customer.seatIndex = undefined;
+      this.served += 1;
+      seat.state = 'dirty';
+      seat.eatingLeftMs = 0;
+      seat.eatingTotalMs = 0;
+      this.cleaningQueue.push(seat.index);
     }
   }
 
@@ -416,116 +455,286 @@ export class DayScene extends Phaser.Scene {
     }
     this.closed = true;
 
-    const dropped =
-      this.waitingQueue.length +
-      this.seatedWaiting.length +
-      this.kitchenQueue.length +
-      this.cooking.length +
-      this.deliveryQueue.length +
-      this.delivering.length;
+    let dropped = this.waitingQueue.length + this.kitchenQueue.length + this.readyForDelivery.length;
+    this.waitingQueue = [];
+    this.kitchenQueue = [];
+    this.readyForDelivery = [];
+
+    for (const slot of this.chefSlots) {
+      if (slot.task) {
+        dropped += 1;
+      }
+      slot.task = undefined;
+    }
+    for (const slot of this.waiterSlots) {
+      if (slot.task && slot.task.type === 'delivery') {
+        dropped += 1;
+        slot.task = undefined;
+      }
+    }
+
+    for (const seat of this.seats) {
+      if (seat.state === 'waiting_food') {
+        dropped += 1;
+        seat.state = 'free';
+        seat.customer = undefined;
+      }
+    }
 
     this.left += dropped;
-    this.waitingQueue = [];
-    this.seatedWaiting = [];
-    this.kitchenQueue = [];
-    this.cooking = [];
-    this.deliveryQueue = [];
-    this.delivering = [];
+    this.pushLog(
+      manual
+        ? '你选择提前打烊。未出餐顾客离店，等待就餐与清桌完成后结算。'
+        : '营业时间结束。未出餐顾客离店，等待就餐与清桌完成后结算。',
+    );
+  }
 
-    if (manual) {
-      this.pushLog('你选择提前打烊。未出餐顾客已离店，等待在吃顾客吃完后结算。');
-    } else {
-      this.pushLog('营业时间结束。未出餐顾客已离店，等待在吃顾客吃完后结算。');
+  private hasNoActiveDining(): boolean {
+    const seatsBusy = this.seats.some((seat) => seat.state !== 'free');
+    const waiterBusy = this.waiterSlots.some((slot) => Boolean(slot.task));
+    const cleanersQueued = this.cleaningQueue.length > 0;
+    return !seatsBusy && !waiterBusy && !cleanersQueued;
+  }
+
+  private togglePause(): void {
+    if (this.finished) {
+      return;
+    }
+    this.isPaused = !this.isPaused;
+    this.pauseOverlay.setVisible(this.isPaused);
+    if (this.isPaused) {
+      this.refreshPauseInfo();
     }
   }
 
-  private pushLog(line: string): void {
-    this.logLines.push(line);
-    if (this.logLines.length > 4) {
-      this.logLines.shift();
-    }
-  }
-
-  private refreshHud(): void {
-    const state = gameState.snapshot;
-    const leftI = Math.max(0, state.ingredients - this.costIngredient);
-    const leftR = Math.max(0, state.rareIngredients - this.costRare);
-    const remainMs = Math.max(0, this.businessDurationMs - this.elapsedMs);
-
-    this.timerText.setText(this.closed ? '营业结束，等待就餐完成...' : `营业剩余: ${(remainMs / 1000).toFixed(1)}s`);
-
-    this.infoText.setText([
-      `金币: ${state.gold}  |  今日收入: ${this.revenue}`,
-      `库存: 普通食材 ${leftI}  稀有食材 ${leftR}`,
-      `店铺配置: 顾客座位 ${state.shop.customerSeats} | 厨师工位 ${state.shop.chefStations} | 服务员 ${state.shop.waiters}`,
-      `已服务: ${this.served}  |  离店: ${this.left}`,
-    ]);
-
-    this.pipelineText.setText([
-      `等位区: ${this.waitingQueue.length}`,
-      `就餐区(等餐): ${this.seatedWaiting.length}   就餐中: ${this.eating.length}`,
-      `后厨队列: ${this.kitchenQueue.length}   制作中: ${this.cooking.length}`,
-      `待送餐: ${this.deliveryQueue.length}   送餐中: ${this.delivering.length}`,
-    ]);
-
-    this.menuText.setText([
-      `菜单（数字键开关）`,
-      `[1] ${this.menuEnabled[0] ? 'ON ' : 'OFF'} 经典汉堡  食材1  基础价18`,
-      `[2] ${this.menuEnabled[1] ? 'ON ' : 'OFF'} 双层汉堡  食材2  基础价36`,
-      `[3] ${this.menuEnabled[2] ? 'ON ' : 'OFF'} 陨星汉堡  食材1+稀有1  基础价72`,
-    ]);
-
-    this.logText.setText(this.logLines.join('\n'));
-    this.renderOperationProgress();
-  }
-
-  private toggleMenu(index: number): void {
-    if (this.closed) {
+  private toggleMenuFromPause(index: number): void {
+    if (!this.isPaused || this.closed) {
       return;
     }
     this.menuEnabled[index] = !this.menuEnabled[index];
     this.pushLog(`已${this.menuEnabled[index] ? '上架' : '下架'} ${RECIPES[index].name}`);
-    this.refreshHud();
+    this.refreshPauseInfo();
   }
 
-  private getCookingIngredientUse(): number {
-    return this.cooking.reduce((sum, item) => sum + item.customer.dish.useIngredients, 0);
+  private refreshPauseInfo(): void {
+    const state = gameState.snapshot;
+    const leftI = Math.max(0, state.ingredients - this.costIngredient);
+    const leftR = Math.max(0, state.rareIngredients - this.costRare);
+    this.pauseInfoText.setText([
+      '经营信息',
+      `收入: ${this.revenue}  已服务: ${this.served}  离店: ${this.left}`,
+      `库存: 普通食材 ${leftI}  稀有食材 ${leftR}`,
+      `店铺: 口碑 ${state.shop.reputation}  星级 ${state.shop.stars}  扩建 ${state.shop.expansionLevel}`,
+      `队列: 等位 ${this.waitingQueue.length}  后厨 ${this.kitchenQueue.length}  待送 ${this.readyForDelivery.length}`,
+      `加成: 心情衰减 ${this.getMoodLossPerSec().toFixed(2)}/s  出餐x${(this.getCookMs(1000) / 1000).toFixed(2)}  送餐x${(this.getDeliveryMs() / this.deliveryMsBase).toFixed(2)}`,
+      '',
+      '菜单上下架（仅暂停时可操作）',
+      `[1] ${this.menuEnabled[0] ? 'ON ' : 'OFF'} 经典汉堡`,
+      `[2] ${this.menuEnabled[1] ? 'ON ' : 'OFF'} 双层汉堡`,
+      `[3] ${this.menuEnabled[2] ? 'ON ' : 'OFF'} 陨星汉堡`,
+      '',
+      'Esc/P 继续  |  Enter 提前打烊',
+    ]);
   }
 
-  private getCookingRareUse(): number {
-    return this.cooking.reduce((sum, item) => sum + item.customer.dish.useRare, 0);
+  private refreshUi(): void {
+    const remainMs = Math.max(0, this.businessDurationMs - this.elapsedMs);
+    this.timerText.setText(this.closed ? '营业结束，清盘中...' : `营业剩余: ${(remainMs / 1000).toFixed(1)}s`);
+    this.headlineText.setText(`收入 ${this.revenue} | 已服务 ${this.served} | 离店 ${this.left}`);
+    this.renderOperationBoard();
+    if (this.isPaused) {
+      this.refreshPauseInfo();
+    }
   }
 
-  private getOccupiedSeatCount(): number {
-    const used = new Set<number>();
-    for (const c of this.seatedWaiting) {
-      if (c.seatIndex !== undefined) {
-        used.add(c.seatIndex);
+  private renderOperationBoard(): void {
+    this.uiGraphics.clear();
+    this.hideAllLabels();
+
+    const zones = [
+      { title: '后厨区', x: 16, w: 220 },
+      { title: '传菜区', x: 252, w: 220 },
+      { title: '就餐区', x: 488, w: 220 },
+      { title: '等位区', x: 724, w: 220 },
+    ];
+    for (const zone of zones) {
+      this.uiGraphics.fillStyle(0x0f1728, 0.85);
+      this.uiGraphics.fillRect(zone.x, 64, zone.w, 430);
+      this.uiGraphics.lineStyle(1, 0x2f4160, 1);
+      this.uiGraphics.strokeRect(zone.x, 64, zone.w, 430);
+      this.useLabel(zone.x + 8, 72, zone.title, '#93c5fd', 13);
+    }
+
+    this.renderChefCards(16, 96, 220);
+    this.renderWaiterCards(252, 96, 220);
+    this.renderDiningCards(488, 96, 220);
+    this.renderWaitingCards(724, 96, 220);
+  }
+
+  private renderChefCards(x: number, y: number, _w: number): void {
+    for (const slot of this.chefSlots) {
+      this.drawCard(x + 8, y, 204, 58);
+      const status = slot.task ? `制作中 #${slot.task.customer.id}` : '空闲';
+      const ratio = slot.task ? Phaser.Math.Clamp(1 - slot.task.leftMs / slot.task.totalMs, 0, 1) : 0;
+      this.useLabel(x + 14, y + 8, `厨师${slot.index + 1}  ${status}`, '#e5e7eb', 12);
+      this.drawBar(x + 14, y + 34, 188, 10, ratio, 0xf59e0b);
+      y += 66;
+    }
+  }
+
+  private renderWaiterCards(x: number, y: number, _w: number): void {
+    for (const slot of this.waiterSlots) {
+      this.drawCard(x + 8, y, 204, 58);
+      let status = '空闲';
+      let ratio = 0;
+      if (slot.task) {
+        status = slot.task.type === 'delivery' ? `送餐中 座位${slot.task.seatIndex + 1}` : `清桌中 座位${slot.task.seatIndex + 1}`;
+        ratio = Phaser.Math.Clamp(1 - slot.task.leftMs / slot.task.totalMs, 0, 1);
       }
+      this.useLabel(x + 14, y + 8, `服务员${slot.index + 1}  ${status}`, '#e5e7eb', 12);
+      this.drawBar(x + 14, y + 34, 188, 10, ratio, 0x60a5fa);
+      y += 66;
     }
-    for (const e of this.eating) {
-      used.add(e.seatIndex);
-    }
-    return used.size;
   }
 
-  private findFreeSeatIndex(totalSeats: number): number {
-    const used = new Set<number>();
-    for (const c of this.seatedWaiting) {
-      if (c.seatIndex !== undefined) {
-        used.add(c.seatIndex);
-      }
-    }
-    for (const e of this.eating) {
-      used.add(e.seatIndex);
-    }
+  private renderDiningCards(x: number, y: number, _w: number): void {
+    for (const seat of this.seats) {
+      this.drawCard(x + 8, y, 204, 72);
+      const title = `座位${seat.index + 1}`;
+      this.useLabel(x + 14, y + 8, title, '#e5e7eb', 12);
 
-    for (let i = 0; i < totalSeats; i += 1) {
-      if (!used.has(i)) {
-        return i;
+      if (seat.state === 'free') {
+        this.useLabel(x + 14, y + 24, '空位', '#94a3b8', 12);
+        this.drawBar(x + 14, y + 40, 188, 8, 0, 0x34d399);
+        this.drawBar(x + 14, y + 52, 188, 8, 0, 0xeab308);
+      } else if (seat.state === 'dirty') {
+        this.useLabel(x + 14, y + 24, '待清理', '#fca5a5', 12);
+        this.drawBar(x + 14, y + 40, 188, 8, 0, 0x34d399);
+        this.drawBar(x + 14, y + 52, 188, 8, 0, 0xeab308);
+      } else if (seat.customer) {
+        const customer = seat.customer;
+        const status = seat.state === 'waiting_food' ? `等餐中 #${customer.id}` : `就餐中 #${customer.id}`;
+        this.useLabel(x + 14, y + 24, `${status} ${customer.preference}`, '#cbd5e1', 11);
+        const eatRatio =
+          seat.state === 'eating' && seat.eatingTotalMs > 0
+            ? Phaser.Math.Clamp(1 - seat.eatingLeftMs / seat.eatingTotalMs, 0, 1)
+            : 0;
+        const mood = seat.state === 'eating' ? seat.moodAtServe : this.currentMoodFor(customer);
+        const moodRatio = Phaser.Math.Clamp(mood / 100, 0, 1);
+        this.drawBar(x + 14, y + 40, 188, 8, eatRatio, 0x34d399);
+        this.drawBar(x + 14, y + 52, 188, 8, moodRatio, 0xeab308);
       }
+      y += 80;
     }
-    return -1;
+  }
+
+  private renderWaitingCards(x: number, y: number, _w: number): void {
+    const preview = this.waitingQueue.slice(0, 7);
+    this.useLabel(x + 14, y, `当前等位: ${this.waitingQueue.length}`, '#e5e7eb', 12);
+    y += 24;
+    for (const c of preview) {
+      this.drawCard(x + 8, y, 204, 44);
+      this.useLabel(x + 14, y + 8, `#${c.id} ${c.preference}`, '#cbd5e1', 12);
+      this.useLabel(x + 14, y + 24, `${c.dish.name}`, '#94a3b8', 11);
+      y += 52;
+    }
+  }
+
+  private currentMoodFor(customer: Customer): number {
+    const waitSec = (this.elapsedMs - customer.arrivedAtMs) / 1000;
+    return Phaser.Math.Clamp(customer.baseMood - waitSec * this.getMoodLossPerSec(), 25, 100);
+  }
+
+  private getMoodLossPerSec(): number {
+    const shop = gameState.snapshot.shop;
+    const reduction = (shop.waitingDecorLevel + shop.diningDecorLevel) * 0.08;
+    return this.moodLossPerSecBase * Math.max(0.55, 1 - reduction);
+  }
+
+  private getCookMs(base: number): number {
+    const shop = gameState.snapshot.shop;
+    const factor = Math.max(0.5, 1 - shop.kitchenEquipmentLevel * 0.12);
+    return Math.floor(base * factor);
+  }
+
+  private getDeliveryMs(): number {
+    const shop = gameState.snapshot.shop;
+    const factor = Math.max(0.55, 1 - shop.waiterTrainingLevel * 0.12);
+    return Math.floor(this.deliveryMsBase * factor);
+  }
+
+  private getCleaningMs(): number {
+    const shop = gameState.snapshot.shop;
+    const factor = Math.max(0.5, 1 - shop.waiterTrainingLevel * 0.14);
+    return Math.floor(this.cleaningMsBase * factor);
+  }
+
+  private pushLog(line: string): void {
+    this.logLines.push(line);
+    if (this.logLines.length > 3) {
+      this.logLines.shift();
+    }
+  }
+
+  private drawCard(x: number, y: number, w: number, h: number): void {
+    this.uiGraphics.fillStyle(0x18243a, 0.95);
+    this.uiGraphics.fillRect(x, y, w, h);
+    this.uiGraphics.lineStyle(1, 0x365173, 1);
+    this.uiGraphics.strokeRect(x, y, w, h);
+  }
+
+  private drawBar(x: number, y: number, w: number, h: number, ratio: number, color: number): void {
+    this.uiGraphics.fillStyle(0x223047, 1);
+    this.uiGraphics.fillRect(x, y, w, h);
+    this.uiGraphics.lineStyle(1, 0x3c4f6f, 1);
+    this.uiGraphics.strokeRect(x, y, w, h);
+    this.uiGraphics.fillStyle(color, 1);
+    this.uiGraphics.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * ratio), h - 2);
+  }
+
+  private useLabel(x: number, y: number, text: string, color: string, size: number): void {
+    const idx = this.nextLabelIdx++;
+    if (!this.labels[idx]) {
+      this.labels[idx] = this.add.text(x, y, text, {
+        fontFamily: 'monospace',
+        fontSize: `${size}px`,
+        color,
+      });
+    } else {
+      this.labels[idx].setPosition(x, y).setText(text).setColor(color).setFontSize(size);
+      this.labels[idx].setVisible(true);
+    }
+  }
+
+  private nextLabelIdx = 0;
+
+  private hideAllLabels(): void {
+    this.nextLabelIdx = 0;
+    for (const label of this.labels) {
+      label.setVisible(false);
+    }
+  }
+
+  private createPauseOverlay(): Phaser.GameObjects.Container {
+    const { width, height } = this.scale;
+    const bg = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.6);
+    const panel = this.add.rectangle(width / 2, height / 2, 760, 420, 0x111a2b, 0.95).setStrokeStyle(2, 0x6dd3ff);
+    const title = this.add.text(width / 2, 96, '白天经营 - 暂停', {
+      fontFamily: 'monospace',
+      fontSize: '24px',
+      color: '#f8f8f2',
+    }).setOrigin(0.5);
+    this.pauseInfoText = this.add.text(width / 2 - 340, 130, '', {
+      fontFamily: 'monospace',
+      fontSize: '14px',
+      color: '#dbeafe',
+      lineSpacing: 8,
+      wordWrap: { width: 680 },
+    });
+    const c = this.add.container(0, 0, [bg, panel, title, this.pauseInfoText]);
+    c.setDepth(30);
+    c.setVisible(false);
+    return c;
   }
 
   private finishDay(): void {
@@ -533,87 +742,23 @@ export class DayScene extends Phaser.Scene {
       return;
     }
     this.finished = true;
-
+    gameState.updateShopPerformance({
+      served: this.served,
+      left: this.left,
+      revenue: this.revenue,
+    });
     gameState.addDayRevenue({
       gold: this.revenue,
       ingredientsCost: this.costIngredient,
       rareIngredientsCost: this.costRare,
     });
-    this.scene.start('Upgrade');
+    this.scene.start('DayResult', {
+      day: gameState.snapshot.day,
+      earnedGold: this.revenue,
+      served: this.served,
+      left: this.left,
+      ingredientCost: this.costIngredient,
+      rareCost: this.costRare,
+    });
   }
-
-  private renderOperationProgress(): void {
-    const x = 560;
-    const barW = 150;
-    const barH = 10;
-    const rowGap = 20;
-
-    this.operationPanelGraphics.clear();
-    this.operationPanelGraphics.fillStyle(0x0f1728, 0.8);
-    this.operationPanelGraphics.fillRect(548, 62, 396, 428);
-    this.operationPanelGraphics.lineStyle(1, 0x2f4160, 1);
-    this.operationPanelGraphics.strokeRect(548, 62, 396, 428);
-
-    const shop = gameState.snapshot.shop;
-    let y = 76;
-    const lines: string[] = [];
-
-    lines.push(`厨师工位 (${shop.chefStations})`);
-    y += 18;
-    for (let i = 0; i < shop.chefStations; i += 1) {
-      const task = this.cooking[i];
-      const ratio = task ? Phaser.Math.Clamp(1 - task.leftMs / task.totalMs, 0, 1) : 0;
-      const status = task ? `制作中 #${task.customer.id}` : '空闲';
-      lines.push(`厨师${i + 1}: ${status}`);
-      this.drawBar(x + 132, y + 1, barW, barH, ratio, 0xf59e0b);
-      y += rowGap;
-    }
-
-    y += 10;
-    lines.push(``);
-    lines.push(`服务员 (${shop.waiters})`);
-    y += 18;
-    for (let i = 0; i < shop.waiters; i += 1) {
-      const task = this.delivering[i];
-      const ratio = task ? Phaser.Math.Clamp(1 - task.leftMs / task.totalMs, 0, 1) : 0;
-      const status = task ? `送餐中 #${task.customer.id}` : '空闲';
-      lines.push(`服务员${i + 1}: ${status}`);
-      this.drawBar(x + 132, y + 1, barW, barH, ratio, 0x60a5fa);
-      y += rowGap;
-    }
-
-    y += 10;
-    lines.push(``);
-    lines.push(`就餐位 (${shop.customerSeats})`);
-    y += 18;
-    for (let i = 0; i < shop.customerSeats; i += 1) {
-      const eatTask = this.eating.find((t) => t.seatIndex === i);
-      const waitCustomer = this.seatedWaiting.find((c) => c.seatIndex === i);
-      const ratio = eatTask ? Phaser.Math.Clamp(1 - eatTask.leftMs / eatTask.totalMs, 0, 1) : 0;
-      let status = '空位';
-      if (eatTask) {
-        status = `就餐中 #${eatTask.customer.id}`;
-      } else if (waitCustomer) {
-        status = `等餐中 #${waitCustomer.id}`;
-      }
-      lines.push(`座位${i + 1}: ${status}`);
-      this.drawBar(x + 132, y + 1, barW, barH, ratio, 0x34d399);
-      y += rowGap;
-      if (y > 472) {
-        break;
-      }
-    }
-
-    this.operationPanelText.setText(lines.join('\n'));
-  }
-
-  private drawBar(x: number, y: number, width: number, height: number, ratio: number, color: number): void {
-    this.operationPanelGraphics.fillStyle(0x233047, 1);
-    this.operationPanelGraphics.fillRect(x, y, width, height);
-    this.operationPanelGraphics.lineStyle(1, 0x3c4f6f, 1);
-    this.operationPanelGraphics.strokeRect(x, y, width, height);
-    this.operationPanelGraphics.fillStyle(color, 1);
-    this.operationPanelGraphics.fillRect(x + 1, y + 1, Math.max(0, (width - 2) * ratio), height - 2);
-  }
-
 }

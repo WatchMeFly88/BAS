@@ -3,6 +3,7 @@ import { BootScene } from '../scenes/BootScene';
 import { NightScene } from '../scenes/NightScene';
 import { NightResultScene } from '../scenes/NightResultScene';
 import { DayScene } from '../scenes/DayScene';
+import { DayResultScene } from '../scenes/DayResultScene';
 import { UpgradeScene } from '../scenes/UpgradeScene';
 
 export const gameConfig: Phaser.Types.Core.GameConfig = {
@@ -16,5 +17,5 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [BootScene, NightScene, NightResultScene, DayScene, UpgradeScene],
+  scene: [BootScene, NightScene, NightResultScene, DayScene, DayResultScene, UpgradeScene],
 };
