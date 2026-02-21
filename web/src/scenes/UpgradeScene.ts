@@ -7,7 +7,22 @@ type AirshipMainFocus = 'ship' | 'shop';
 
 interface ShopOption {
   key: string;
+  label: string;
   action: () => string;
+}
+
+interface ShopNavNode {
+  key: string;
+  col: number;
+  row: number;
+}
+
+interface ShopLayout {
+  margin: number;
+  gap: number;
+  zoneW: number;
+  zoneH: number;
+  zoneY: number;
 }
 
 const AIRSHIP_REGION_ORDER: AirshipRegion[] = ['cabin', 'leftWing', 'rightWing', 'body'];
@@ -16,6 +31,7 @@ export class UpgradeScene extends Phaser.Scene {
   private infoText!: Phaser.GameObjects.Text;
   private tabText!: Phaser.GameObjects.Text;
   private noteText!: Phaser.GameObjects.Text;
+  private pageHintText!: Phaser.GameObjects.Text;
 
   private airshipGraphics!: Phaser.GameObjects.Graphics;
   private airshipRegionTexts!: Record<AirshipRegion, Phaser.GameObjects.Text>;
@@ -41,6 +57,7 @@ export class UpgradeScene extends Phaser.Scene {
   private selectedSlotIndex = 0;
   private selectedEquipIndex = 0;
   private warehousePage = 0;
+  private selectedShopKey = 'S';
 
   constructor() {
     super('Upgrade');
@@ -69,6 +86,12 @@ export class UpgradeScene extends Phaser.Scene {
       fontSize: '13px',
       color: '#ffd166',
       lineSpacing: 4,
+    });
+    this.pageHintText = this.add.text(16, 156, '', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#9cc0ff',
+      lineSpacing: 3,
     });
 
     this.airshipGraphics = this.add.graphics().setVisible(false);
@@ -160,6 +183,7 @@ export class UpgradeScene extends Phaser.Scene {
       this.tab = 'shop';
       this.panelMode = 'main';
       this.popupContainer.setVisible(false);
+      this.selectedShopKey = 'S';
       this.refreshView('切换到店铺升级。');
     });
 
@@ -173,16 +197,6 @@ export class UpgradeScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-Q', () => this.changeWarehousePage(-1));
     this.input.keyboard?.on('keydown-E', () => this.changeWarehousePage(1));
 
-    this.input.keyboard?.on('keydown-ONE', () => this.handleShopNumberOption('1'));
-    this.input.keyboard?.on('keydown-TWO', () => this.handleShopNumberOption('2'));
-    this.input.keyboard?.on('keydown-THREE', () => this.handleShopNumberOption('3'));
-    this.input.keyboard?.on('keydown-FOUR', () => this.handleShopNumberOption('4'));
-    this.input.keyboard?.on('keydown-FIVE', () => this.handleShopNumberOption('5'));
-    this.input.keyboard?.on('keydown-SIX', () => this.handleShopNumberOption('6'));
-    this.input.keyboard?.on('keydown-SEVEN', () => this.handleShopNumberOption('7'));
-    this.input.keyboard?.on('keydown-EIGHT', () => this.handleShopNumberOption('8'));
-    this.input.keyboard?.on('keydown-S', () => this.handleShopNumberOption('S'));
-
     this.input.keyboard?.on('keydown-R', () => {
       gameState.reset();
       this.scene.start('Night');
@@ -194,6 +208,10 @@ export class UpgradeScene extends Phaser.Scene {
   }
 
   private handleArrow(direction: 'up' | 'down' | 'left' | 'right'): void {
+    if (this.tab === 'shop') {
+      this.handleShopArrow(direction);
+      return;
+    }
     if (this.tab !== 'airship') {
       return;
     }
@@ -278,6 +296,10 @@ export class UpgradeScene extends Phaser.Scene {
   }
 
   private handleSpace(): void {
+    if (this.tab === 'shop') {
+      this.executeShopOption(this.selectedShopKey);
+      return;
+    }
     if (this.tab !== 'airship') {
       return;
     }
@@ -329,6 +351,11 @@ export class UpgradeScene extends Phaser.Scene {
   }
 
   private handleBack(): void {
+    if (this.tab === 'shop') {
+      this.selectedShopKey = 'S';
+      this.refreshView('返回升星。');
+      return;
+    }
     if (this.tab !== 'airship') {
       return;
     }
@@ -342,18 +369,6 @@ export class UpgradeScene extends Phaser.Scene {
       this.popupContainer.setVisible(false);
       this.refreshView('返回战机主视图。');
     }
-  }
-
-  private handleShopNumberOption(key: string): void {
-    if (this.tab !== 'shop') {
-      return;
-    }
-    const option = this.getShopOptions().find((x) => x.key === key);
-    if (!option) {
-      return;
-    }
-    const message = option.action();
-    this.refreshView(message);
   }
 
   private changeWarehousePage(delta: number): void {
@@ -380,20 +395,76 @@ export class UpgradeScene extends Phaser.Scene {
     return [
       {
         key: 'S',
+        label: `店铺升星 ${shop.stars}★ -> ${Math.min(3, shop.stars + 1)}★（${starCost} 金币）`,
         action: () => {
           const result = gameState.starUp(starCost);
           return result.ok ? '升星成功，解锁新建造上限。' : result.reason ?? '升星失败。';
         },
       },
-      { key: '1', action: () => upgradeMsg('expansionLevel', 120, '扩建') },
-      { key: '2', action: () => upgradeMsg('waitingDecorLevel', 140, '等位区装修') },
-      { key: '3', action: () => upgradeMsg('diningDecorLevel', 150, '就餐区装修') },
-      { key: '4', action: () => upgradeMsg('kitchenEquipmentLevel', 160, '厨具升级') },
-      { key: '5', action: () => upgradeMsg('chefStations', 180, '厨师人数') },
-      { key: '6', action: () => upgradeMsg('waiterTrainingLevel', 150, '服务培训') },
-      { key: '7', action: () => upgradeMsg('waiters', 170, '服务员人数') },
-      { key: '8', action: () => upgradeMsg('customerSeats', 165, '就餐座位') },
+      { key: '1', label: `扩建 Lv${shop.expansionLevel}/${caps.expansionLevel}（120 金币）`, action: () => upgradeMsg('expansionLevel', 120, '扩建') },
+      { key: '2', label: `等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`, action: () => upgradeMsg('waitingDecorLevel', 140, '等位区装修') },
+      { key: '3', label: `就餐区装修 Lv${shop.diningDecorLevel}/${caps.diningDecorLevel}（150 金币）`, action: () => upgradeMsg('diningDecorLevel', 150, '就餐区装修') },
+      { key: '4', label: `厨具升级 Lv${shop.kitchenEquipmentLevel}/${caps.kitchenEquipmentLevel}（160 金币）`, action: () => upgradeMsg('kitchenEquipmentLevel', 160, '厨具升级') },
+      { key: '5', label: `厨师人数 ${shop.chefStations}/${caps.chefStations}（180 金币）`, action: () => upgradeMsg('chefStations', 180, '厨师人数') },
+      { key: '6', label: `服务培训 Lv${shop.waiterTrainingLevel}/${caps.waiterTrainingLevel}（150 金币）`, action: () => upgradeMsg('waiterTrainingLevel', 150, '服务培训') },
+      { key: '7', label: `服务员人数 ${shop.waiters}/${caps.waiters}（170 金币）`, action: () => upgradeMsg('waiters', 170, '服务员人数') },
+      { key: '8', label: `就餐座位 ${shop.customerSeats}/${caps.customerSeats}（165 金币）`, action: () => upgradeMsg('customerSeats', 165, '就餐座位') },
     ];
+  }
+
+  private executeShopOption(key: string): void {
+    const option = this.getShopOptions().find((x) => x.key === key);
+    if (!option) {
+      return;
+    }
+    this.selectedShopKey = key;
+    const message = option.action();
+    this.refreshView(message);
+  }
+
+  private getShopNavNodes(): ShopNavNode[] {
+    return [
+      { key: 'S', col: 0, row: 0 },
+      { key: '4', col: 0, row: 1 },
+      { key: '5', col: 0, row: 2 },
+      { key: '6', col: 1, row: 1 },
+      { key: '7', col: 1, row: 2 },
+      { key: '1', col: 2, row: 1 },
+      { key: '3', col: 2, row: 2 },
+      { key: '8', col: 2, row: 3 },
+      { key: '2', col: 3, row: 1 },
+    ];
+  }
+
+  private handleShopArrow(direction: 'up' | 'down' | 'left' | 'right'): void {
+    const nodes = this.getShopNavNodes();
+    const current = nodes.find((x) => x.key === this.selectedShopKey) ?? nodes[0];
+    const candidates = nodes.filter((node) => {
+      if (direction === 'up') {
+        return node.row < current.row;
+      }
+      if (direction === 'down') {
+        return node.row > current.row;
+      }
+      if (direction === 'left') {
+        return node.col < current.col;
+      }
+      return node.col > current.col;
+    });
+    if (candidates.length <= 0) {
+      return;
+    }
+
+    const score = (node: ShopNavNode): number => {
+      if (direction === 'up' || direction === 'down') {
+        return Math.abs(node.col - current.col) * 10 + Math.abs(node.row - current.row);
+      }
+      return Math.abs(node.row - current.row) * 10 + Math.abs(node.col - current.col);
+    };
+
+    candidates.sort((a, b) => score(a) - score(b));
+    this.selectedShopKey = candidates[0].key;
+    this.renderShopPanel();
   }
 
   private getEquipOptions(): Array<{ label: string; itemId: string | null }> {
@@ -524,6 +595,9 @@ export class UpgradeScene extends Phaser.Scene {
     this.selectedOfferIndex = Phaser.Math.Clamp(this.selectedOfferIndex, 0, Math.max(0, offers.length - 1));
     this.airshipShopTitle.setPosition(shopX + 10, shopY + 10).setText(`战机商店 Lv${state.airship.shopLevel}（每日刷新）`);
     this.airshipShopText.setPosition(shopX + 10, shopY + 36);
+    this.pageHintText
+      .setPosition(shopX + 10, 126)
+      .setText('操作：方向键选择 | Space购买/进入 | ESC返回上级');
 
     if (offers.length <= 0) {
       this.airshipShopText.setText('今日暂无商品');
@@ -656,10 +730,6 @@ export class UpgradeScene extends Phaser.Scene {
   }
 
   private renderShopPanel(): void {
-    const state = gameState.snapshot;
-    const shop = state.shop;
-    const caps = gameState.getShopCapsForStar(shop.stars);
-    const starCost = 260 + shop.stars * 120;
     const { width } = this.scale;
 
     this.shopGraphics.clear();
@@ -671,13 +741,13 @@ export class UpgradeScene extends Phaser.Scene {
       title.setVisible(true);
     }
     this.shopStarText.setVisible(true);
+    this.pageHintText
+      .setPosition(Math.floor(width * 0.52), 126)
+      .setText('操作：方向键选择升级内容 | Space确认升级 | ESC返回升星');
 
-    const margin = 12;
-    const gap = 10;
+    const layout = this.getShopLayout(width);
+    const { margin, gap, zoneW, zoneH, zoneY } = layout;
     const columns = 4;
-    const zoneW = Math.floor((width - margin * 2 - gap * (columns - 1)) / columns);
-    const zoneH = 260;
-    const zoneY = 188;
 
     for (let i = 0; i < columns; i += 1) {
       const x = margin + i * (zoneW + gap);
@@ -690,21 +760,68 @@ export class UpgradeScene extends Phaser.Scene {
       this.shopSectionTexts[i].setWordWrapWidth(Math.max(120, zoneW - 20));
     }
 
-    this.shopStarText.setText(`[S] 店铺升星 ${shop.stars}★ -> ${Math.min(3, shop.stars + 1)}★（${starCost} 金币）`);
+    const optionByKey = new Map(this.getShopOptions().map((x) => [x.key, x]));
+    const textByKey = (key: string): string => {
+      const option = optionByKey.get(key);
+      if (!option) {
+        return '';
+      }
+      return `${this.selectedShopKey === key ? '> ' : '  '}${option.label}`;
+    };
 
-    this.shopSectionTexts[0].setText(
-      `[4] 厨具升级 Lv${shop.kitchenEquipmentLevel}/${caps.kitchenEquipmentLevel}（160 金币）\n` +
-      `[5] 厨师人数 ${shop.chefStations}/${caps.chefStations}（180 金币）`,
-    );
-    this.shopSectionTexts[1].setText(
-      `[6] 服务培训 Lv${shop.waiterTrainingLevel}/${caps.waiterTrainingLevel}（150 金币）\n` +
-      `[7] 服务员人数 ${shop.waiters}/${caps.waiters}（170 金币）`,
-    );
-    this.shopSectionTexts[2].setText(
-      `[1] 扩建 Lv${shop.expansionLevel}/${caps.expansionLevel}（120 金币）\n` +
-      `[3] 就餐区装修 Lv${shop.diningDecorLevel}/${caps.diningDecorLevel}（150 金币）\n` +
-      `[8] 就餐座位 ${shop.customerSeats}/${caps.customerSeats}（165 金币）`,
-    );
-    this.shopSectionTexts[3].setText(`[2] 等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`);
+    this.shopStarText
+      .setColor(this.selectedShopKey === 'S' ? '#fef08a' : '#ffd166')
+      .setText(textByKey('S'));
+
+    this.shopSectionTexts[0].setText([textByKey('4'), textByKey('5')].join('\n'));
+    this.shopSectionTexts[1].setText([textByKey('6'), textByKey('7')].join('\n'));
+    this.shopSectionTexts[2].setText([textByKey('1'), textByKey('3'), textByKey('8')].join('\n'));
+    this.shopSectionTexts[3].setText(textByKey('2'));
+    this.drawShopSelectionBorder(layout);
+  }
+
+  private getShopLayout(width: number): ShopLayout {
+    const margin = 12;
+    const gap = 10;
+    const columns = 4;
+    const zoneW = Math.floor((width - margin * 2 - gap * (columns - 1)) / columns);
+    return {
+      margin,
+      gap,
+      zoneW,
+      zoneH: 260,
+      zoneY: 188,
+    };
+  }
+
+  private drawShopSelectionBorder(layout: ShopLayout): void {
+    if (this.selectedShopKey === 'S') {
+      const x = this.shopStarText.x - 6;
+      const y = this.shopStarText.y - 3;
+      const w = Math.min(this.scale.width - 24, this.shopStarText.width + 12);
+      const h = this.shopStarText.height + 6;
+      this.shopGraphics.lineStyle(2, 0x67e8f9, 1);
+      this.shopGraphics.strokeRect(x, y, w, h);
+      return;
+    }
+
+    const colMap: Record<string, number> = {
+      '4': 0,
+      '5': 0,
+      '6': 1,
+      '7': 1,
+      '1': 2,
+      '3': 2,
+      '8': 2,
+      '2': 3,
+    };
+    const selectedCol = colMap[this.selectedShopKey];
+    if (selectedCol === undefined) {
+      return;
+    }
+
+    const colX = layout.margin + selectedCol * (layout.zoneW + layout.gap);
+    this.shopGraphics.lineStyle(2, 0x67e8f9, 1);
+    this.shopGraphics.strokeRect(colX - 2, layout.zoneY - 2, layout.zoneW + 4, layout.zoneH + 4);
   }
 }

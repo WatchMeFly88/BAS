@@ -91,6 +91,8 @@ export class NightScene extends Phaser.Scene {
   private readonly ultimateEnergyCost = 10;
   private readonly pickupRadius = 52;
   private readonly pickupMagnetSpeed = 320;
+  private readonly shieldRegenDelayMs = 1800;
+  private readonly shieldRegenScale = 0.35;
   private lastShotAt = 0;
   private lastTouchedAt = -9999;
   private leftTime = 45;
@@ -104,6 +106,7 @@ export class NightScene extends Phaser.Scene {
   private playerShield = 0;
   private maxPlayerShield = 0;
   private invulnerableUntil = 0;
+  private shieldRegenBlockedUntil = 0;
   private lastJumpAt = -9999;
   private jumpCooldownMs = 0;
   private jumpDistance = 0;
@@ -144,6 +147,7 @@ export class NightScene extends Phaser.Scene {
     this.hasSuperWeapon = this.getHasSuperWeapon();
     this.lastJumpAt = -9999;
     this.invulnerableUntil = 0;
+    this.shieldRegenBlockedUntil = 0;
     this.kills = 0;
     this.lastShotAt = 0;
     this.lastTouchedAt = -9999;
@@ -565,17 +569,23 @@ export class NightScene extends Phaser.Scene {
     }
 
     let remaining = amount;
+    let appliedAnyDamage = false;
     if (this.playerShield > 0) {
       const absorbed = Math.min(this.playerShield, remaining);
       this.playerShield -= absorbed;
       remaining -= absorbed;
       if (absorbed > 0) {
+        appliedAnyDamage = true;
         this.player.setFillStyle(0x93c5fd);
       }
     }
     if (remaining > 0) {
+      appliedAnyDamage = true;
       this.playerHp = Math.max(0, this.playerHp - remaining);
       this.player.setFillStyle(0xff6b6b);
+    }
+    if (appliedAnyDamage) {
+      this.shieldRegenBlockedUntil = this.time.now + this.shieldRegenDelayMs;
     }
 
     if (remaining <= 0) {
@@ -913,7 +923,10 @@ export class NightScene extends Phaser.Scene {
     if (this.maxPlayerShield <= 0 || this.playerShield >= this.maxPlayerShield || this.shieldRegenPerSec <= 0) {
       return;
     }
-    this.playerShield = Math.min(this.maxPlayerShield, this.playerShield + this.shieldRegenPerSec * dt);
+    if (this.time.now < this.shieldRegenBlockedUntil) {
+      return;
+    }
+    this.playerShield = Math.min(this.maxPlayerShield, this.playerShield + this.shieldRegenPerSec * this.shieldRegenScale * dt);
   }
 
   private getConfiguredBulletDamage(): number {
