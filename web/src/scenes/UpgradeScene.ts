@@ -1,25 +1,46 @@
 import Phaser from 'phaser';
-import { gameState, ShopUpgradeType } from '../core/GameState';
+import { AIRSHIP_ITEMS, AirshipRegion, AirshipShopOffer, ShopUpgradeType, gameState } from '../core/GameState';
 
 type Tab = 'airship' | 'shop';
+type AirshipPanelMode = 'main' | 'slot' | 'equip';
+type AirshipMainFocus = 'ship' | 'shop';
 
-interface UpgradeOption {
+interface ShopOption {
   key: string;
-  label: string;
-  cost: number;
   action: () => string;
 }
+
+const AIRSHIP_REGION_ORDER: AirshipRegion[] = ['cabin', 'leftWing', 'rightWing', 'body'];
 
 export class UpgradeScene extends Phaser.Scene {
   private infoText!: Phaser.GameObjects.Text;
   private tabText!: Phaser.GameObjects.Text;
-  private optionsText!: Phaser.GameObjects.Text;
   private noteText!: Phaser.GameObjects.Text;
+
+  private airshipGraphics!: Phaser.GameObjects.Graphics;
+  private airshipRegionTexts!: Record<AirshipRegion, Phaser.GameObjects.Text>;
+  private airshipShopTitle!: Phaser.GameObjects.Text;
+  private airshipShopText!: Phaser.GameObjects.Text;
+  private airshipWarehouseTitle!: Phaser.GameObjects.Text;
+  private airshipWarehouseText!: Phaser.GameObjects.Text;
+  private popupContainer!: Phaser.GameObjects.Container;
+  private popupBg!: Phaser.GameObjects.Rectangle;
+  private popupTitle!: Phaser.GameObjects.Text;
+  private popupList!: Phaser.GameObjects.Text;
+
   private shopGraphics!: Phaser.GameObjects.Graphics;
   private shopStarText!: Phaser.GameObjects.Text;
   private shopSectionTexts!: Phaser.GameObjects.Text[];
   private shopZoneTitles!: Phaser.GameObjects.Text[];
+
   private tab: Tab = 'airship';
+  private mainFocus: AirshipMainFocus = 'ship';
+  private panelMode: AirshipPanelMode = 'main';
+  private selectedRegion: AirshipRegion = 'cabin';
+  private selectedOfferIndex = 0;
+  private selectedSlotIndex = 0;
+  private selectedEquipIndex = 0;
+  private warehousePage = 0;
 
   constructor() {
     super('Upgrade');
@@ -43,18 +64,57 @@ export class UpgradeScene extends Phaser.Scene {
       fontSize: '14px',
       color: '#9cc0ff',
     });
-    this.optionsText = this.add.text(16, 156, '', {
-      fontFamily: 'monospace',
-      fontSize: '14px',
-      color: '#c3f0ca',
-      lineSpacing: 6,
-    });
-    this.noteText = this.add.text(16, 392, '', {
+    this.noteText = this.add.text(16, 502, '', {
       fontFamily: 'monospace',
       fontSize: '13px',
       color: '#ffd166',
       lineSpacing: 4,
     });
+
+    this.airshipGraphics = this.add.graphics().setVisible(false);
+    this.airshipRegionTexts = {
+      cabin: this.add.text(86, 190, '', { fontFamily: 'monospace', fontSize: '12px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      leftWing: this.add.text(24, 284, '', { fontFamily: 'monospace', fontSize: '12px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      rightWing: this.add.text(234, 284, '', { fontFamily: 'monospace', fontSize: '12px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      body: this.add.text(86, 390, '', { fontFamily: 'monospace', fontSize: '12px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+    };
+    this.airshipShopTitle = this.add.text(432, 170, '', {
+      fontFamily: 'monospace',
+      fontSize: '14px',
+      color: '#93c5fd',
+    }).setVisible(false);
+    this.airshipShopText = this.add.text(432, 196, '', {
+      fontFamily: 'monospace',
+      fontSize: '13px',
+      color: '#c3f0ca',
+      lineSpacing: 5,
+    }).setVisible(false);
+    this.airshipWarehouseTitle = this.add.text(432, 436, '', {
+      fontFamily: 'monospace',
+      fontSize: '13px',
+      color: '#93c5fd',
+    }).setVisible(false);
+    this.airshipWarehouseText = this.add.text(432, 458, '', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#c3f0ca',
+      lineSpacing: 4,
+    }).setVisible(false);
+
+    this.popupBg = this.add.rectangle(512, 300, 440, 280, 0x0e1523, 0.97).setStrokeStyle(2, 0x69d2e7);
+    this.popupTitle = this.add.text(316, 182, '', {
+      fontFamily: 'monospace',
+      fontSize: '14px',
+      color: '#93c5fd',
+    });
+    this.popupList = this.add.text(316, 212, '', {
+      fontFamily: 'monospace',
+      fontSize: '13px',
+      color: '#f8f8f2',
+      lineSpacing: 5,
+    });
+    this.popupContainer = this.add.container(0, 0, [this.popupBg, this.popupTitle, this.popupList]).setDepth(15).setVisible(false);
+
     this.shopGraphics = this.add.graphics().setVisible(false);
     this.shopStarText = this.add.text(16, 156, '', {
       fontFamily: 'monospace',
@@ -74,35 +134,54 @@ export class UpgradeScene extends Phaser.Scene {
       this.add.text(730, 194, '等位区', { fontFamily: 'monospace', fontSize: '12px', color: '#93c5fd' }).setVisible(false),
     ];
 
-    this.add.text(16, 506, '[A/D] 切换分页  |  [R] 重置存档  |  [Enter] 开始下一夜', {
+    this.add.text(16, 538, '[A/D] 切换分页  |  [方向键] 选择  |  [Space] 操作  |  [R] 重置存档  |  [Enter] 开始下一夜', {
       fontFamily: 'monospace',
       fontSize: '13px',
       color: '#9cc0ff',
     });
+    this.add.text(16, 558, '[Q/E] 仓库翻页（战机页）', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#87b4ff',
+    });
 
     this.bindInput();
-    this.refreshView('请选择升级。');
+    this.refreshView('选择升级项。');
   }
 
   private bindInput(): void {
     this.input.keyboard?.on('keydown-A', () => {
       this.tab = 'airship';
+      this.panelMode = 'main';
+      this.popupContainer.setVisible(false);
       this.refreshView('切换到战机升级。');
     });
     this.input.keyboard?.on('keydown-D', () => {
       this.tab = 'shop';
+      this.panelMode = 'main';
+      this.popupContainer.setVisible(false);
       this.refreshView('切换到店铺升级。');
     });
 
-    this.input.keyboard?.on('keydown-ONE', () => this.handleOption('1'));
-    this.input.keyboard?.on('keydown-TWO', () => this.handleOption('2'));
-    this.input.keyboard?.on('keydown-THREE', () => this.handleOption('3'));
-    this.input.keyboard?.on('keydown-FOUR', () => this.handleOption('4'));
-    this.input.keyboard?.on('keydown-FIVE', () => this.handleOption('5'));
-    this.input.keyboard?.on('keydown-SIX', () => this.handleOption('6'));
-    this.input.keyboard?.on('keydown-SEVEN', () => this.handleOption('7'));
-    this.input.keyboard?.on('keydown-EIGHT', () => this.handleOption('8'));
-    this.input.keyboard?.on('keydown-S', () => this.handleOption('S'));
+    this.input.keyboard?.on('keydown-UP', () => this.handleArrow('up'));
+    this.input.keyboard?.on('keydown-DOWN', () => this.handleArrow('down'));
+    this.input.keyboard?.on('keydown-LEFT', () => this.handleArrow('left'));
+    this.input.keyboard?.on('keydown-RIGHT', () => this.handleArrow('right'));
+
+    this.input.keyboard?.on('keydown-SPACE', () => this.handleSpace());
+    this.input.keyboard?.on('keydown-ESC', () => this.handleBack());
+    this.input.keyboard?.on('keydown-Q', () => this.changeWarehousePage(-1));
+    this.input.keyboard?.on('keydown-E', () => this.changeWarehousePage(1));
+
+    this.input.keyboard?.on('keydown-ONE', () => this.handleShopNumberOption('1'));
+    this.input.keyboard?.on('keydown-TWO', () => this.handleShopNumberOption('2'));
+    this.input.keyboard?.on('keydown-THREE', () => this.handleShopNumberOption('3'));
+    this.input.keyboard?.on('keydown-FOUR', () => this.handleShopNumberOption('4'));
+    this.input.keyboard?.on('keydown-FIVE', () => this.handleShopNumberOption('5'));
+    this.input.keyboard?.on('keydown-SIX', () => this.handleShopNumberOption('6'));
+    this.input.keyboard?.on('keydown-SEVEN', () => this.handleShopNumberOption('7'));
+    this.input.keyboard?.on('keydown-EIGHT', () => this.handleShopNumberOption('8'));
+    this.input.keyboard?.on('keydown-S', () => this.handleShopNumberOption('S'));
 
     this.input.keyboard?.on('keydown-R', () => {
       gameState.reset();
@@ -114,56 +193,182 @@ export class UpgradeScene extends Phaser.Scene {
     });
   }
 
-  private handleOption(key: string): void {
-    const options = this.getOptions();
-    const option = options.find((x) => x.key === key);
+  private handleArrow(direction: 'up' | 'down' | 'left' | 'right'): void {
+    if (this.tab !== 'airship') {
+      return;
+    }
+
+    if (this.panelMode === 'slot') {
+      const slots = gameState.snapshot.airship.slots[this.selectedRegion];
+      if (direction === 'up') {
+        this.selectedSlotIndex = Math.max(0, this.selectedSlotIndex - 1);
+      } else if (direction === 'down') {
+        this.selectedSlotIndex = Math.min(slots.length - 1, this.selectedSlotIndex + 1);
+      }
+      this.renderAirshipPanel();
+      return;
+    }
+
+    if (this.panelMode === 'equip') {
+      const options = this.getEquipOptions();
+      if (direction === 'up') {
+        this.selectedEquipIndex = Math.max(0, this.selectedEquipIndex - 1);
+      } else if (direction === 'down') {
+        this.selectedEquipIndex = Math.min(options.length - 1, this.selectedEquipIndex + 1);
+      }
+      this.renderAirshipPanel();
+      return;
+    }
+
+    if (direction === 'left' || direction === 'right') {
+      if (this.mainFocus === 'shop') {
+        if (direction === 'left') {
+          this.mainFocus = 'ship';
+          this.selectedRegion = 'rightWing';
+        }
+      } else if (direction === 'right' && this.selectedRegion === 'rightWing') {
+        this.mainFocus = 'shop';
+      } else if (direction === 'right') {
+        if (this.selectedRegion === 'leftWing') {
+          this.selectedRegion = 'cabin';
+        } else if (this.selectedRegion === 'cabin') {
+          this.selectedRegion = 'rightWing';
+        } else if (this.selectedRegion === 'body') {
+          this.selectedRegion = 'rightWing';
+        }
+      } else {
+        if (this.selectedRegion === 'rightWing') {
+          this.selectedRegion = 'cabin';
+        } else if (this.selectedRegion === 'cabin') {
+          this.selectedRegion = 'leftWing';
+        } else if (this.selectedRegion === 'body') {
+          this.selectedRegion = 'leftWing';
+        }
+      }
+      this.renderAirshipPanel();
+      return;
+    }
+
+    if (this.mainFocus === 'ship') {
+      if (direction === 'up') {
+        if (this.selectedRegion === 'body') {
+          this.selectedRegion = 'cabin';
+        } else {
+          this.selectedRegion = 'cabin';
+        }
+      } else if (direction === 'down') {
+        if (this.selectedRegion === 'cabin') {
+          this.selectedRegion = 'body';
+        } else if (this.selectedRegion === 'leftWing' || this.selectedRegion === 'rightWing') {
+          this.selectedRegion = 'body';
+        }
+      }
+    } else {
+      const offers = gameState.snapshot.airship.offers;
+      if (offers.length > 0) {
+        if (direction === 'up') {
+          this.selectedOfferIndex = Math.max(0, this.selectedOfferIndex - 1);
+        } else {
+          this.selectedOfferIndex = Math.min(offers.length - 1, this.selectedOfferIndex + 1);
+        }
+      }
+    }
+
+    this.renderAirshipPanel();
+  }
+
+  private handleSpace(): void {
+    if (this.tab !== 'airship') {
+      return;
+    }
+
+    if (this.panelMode === 'main') {
+      if (this.mainFocus === 'shop') {
+        const offers = gameState.snapshot.airship.offers;
+        if (offers.length <= 0) {
+          this.refreshView('今日战机商店已售罄。');
+          return;
+        }
+        this.selectedOfferIndex = Phaser.Math.Clamp(this.selectedOfferIndex, 0, offers.length - 1);
+        const selected = offers[this.selectedOfferIndex];
+        const result = gameState.buyAirshipOffer(selected.offerId);
+        this.selectedOfferIndex = Phaser.Math.Clamp(this.selectedOfferIndex, 0, Math.max(0, gameState.snapshot.airship.offers.length - 1));
+        this.refreshView(result.reason);
+        return;
+      }
+
+      const slots = gameState.snapshot.airship.slots[this.selectedRegion];
+      this.selectedSlotIndex = Phaser.Math.Clamp(this.selectedSlotIndex, 0, slots.length - 1);
+      this.panelMode = 'slot';
+      this.refreshView(`${this.getRegionLabel(this.selectedRegion)}：选择槽位。`);
+      return;
+    }
+
+    if (this.panelMode === 'slot') {
+      const slots = gameState.snapshot.airship.slots[this.selectedRegion];
+      const slot = slots[this.selectedSlotIndex];
+      if (!slot || !slot.unlocked) {
+        this.refreshView('该槽位尚未解锁。');
+        return;
+      }
+      this.panelMode = 'equip';
+      this.selectedEquipIndex = 0;
+      this.refreshView('选择装备并按 Space 安装。');
+      return;
+    }
+
+    const options = this.getEquipOptions();
+    if (options.length <= 0) {
+      this.refreshView('没有可安装装备。');
+      return;
+    }
+    const selected = options[Phaser.Math.Clamp(this.selectedEquipIndex, 0, options.length - 1)];
+    const result = gameState.equipAirshipSlot(this.selectedRegion, this.selectedSlotIndex, selected.itemId);
+    this.panelMode = 'slot';
+    this.refreshView(result.reason);
+  }
+
+  private handleBack(): void {
+    if (this.tab !== 'airship') {
+      return;
+    }
+    if (this.panelMode === 'equip') {
+      this.panelMode = 'slot';
+      this.refreshView('返回槽位选择。');
+      return;
+    }
+    if (this.panelMode === 'slot') {
+      this.panelMode = 'main';
+      this.popupContainer.setVisible(false);
+      this.refreshView('返回战机主视图。');
+    }
+  }
+
+  private handleShopNumberOption(key: string): void {
+    if (this.tab !== 'shop') {
+      return;
+    }
+    const option = this.getShopOptions().find((x) => x.key === key);
     if (!option) {
       return;
     }
-    const msg = option.action();
-    this.refreshView(msg);
+    const message = option.action();
+    this.refreshView(message);
   }
 
-  private getOptions(): UpgradeOption[] {
-    if (this.tab === 'airship') {
-      return this.getAirshipOptions();
+  private changeWarehousePage(delta: number): void {
+    if (this.tab !== 'airship') {
+      return;
     }
-    return this.getShopOptions();
+    this.warehousePage = Math.max(0, this.warehousePage + delta);
+    this.renderAirshipPanel();
   }
 
-  private getAirshipOptions(): UpgradeOption[] {
-    const state = gameState.snapshot;
-    const air = state.airship;
-    const fireCost = Math.floor(100 * Math.pow(1.25, air.firepowerLv));
-    const rateCost = Math.floor(110 * Math.pow(1.25, air.rateLv));
-    const hullCost = Math.floor(120 * Math.pow(1.25, air.hullLv));
-
-    return [
-      {
-        key: '1',
-        label: `[1] 火力强化 Lv${air.firepowerLv} -> Lv${air.firepowerLv + 1} (${fireCost} 金币)`,
-        cost: fireCost,
-        action: () => (gameState.upgradeAirship('firepowerLv', fireCost) ? '已升级：火力强化' : '金币不足。'),
-      },
-      {
-        key: '2',
-        label: `[2] 射速强化 Lv${air.rateLv} -> Lv${air.rateLv + 1} (${rateCost} 金币)`,
-        cost: rateCost,
-        action: () => (gameState.upgradeAirship('rateLv', rateCost) ? '已升级：射速强化' : '金币不足。'),
-      },
-      {
-        key: '3',
-        label: `[3] 机体强化 Lv${air.hullLv} -> Lv${air.hullLv + 1} (${hullCost} 金币)`,
-        cost: hullCost,
-        action: () => (gameState.upgradeAirship('hullLv', hullCost) ? '已升级：机体强化' : '金币不足。'),
-      },
-    ];
-  }
-
-  private getShopOptions(): UpgradeOption[] {
+  private getShopOptions(): ShopOption[] {
     const state = gameState.snapshot;
     const shop = state.shop;
     const caps = gameState.getShopCapsForStar(shop.stars);
+
     const upgradeMsg = (type: ShopUpgradeType, cost: number, name: string): string => {
       if (shop[type] >= caps[type]) {
         return `当前星级上限：${name}`;
@@ -175,136 +380,316 @@ export class UpgradeScene extends Phaser.Scene {
     return [
       {
         key: 'S',
-        label: `[S] 升星 ${shop.stars}★ -> ${Math.min(3, shop.stars + 1)}★ (${starCost} 金币)`,
-        cost: starCost,
         action: () => {
           const result = gameState.starUp(starCost);
           return result.ok ? '升星成功，解锁新建造上限。' : result.reason ?? '升星失败。';
         },
       },
-      {
-        key: '1',
-        label: `[1] 扩建 Lv${shop.expansionLevel}/${caps.expansionLevel}（120 金币）`,
-        cost: 120,
-        action: () => upgradeMsg('expansionLevel', 120, '扩建'),
-      },
-      {
-        key: '2',
-        label: `[2] 等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`,
-        cost: 140,
-        action: () => upgradeMsg('waitingDecorLevel', 140, '等位区装修'),
-      },
-      {
-        key: '3',
-        label: `[3] 就餐区装修 Lv${shop.diningDecorLevel}/${caps.diningDecorLevel}（150 金币）`,
-        cost: 150,
-        action: () => upgradeMsg('diningDecorLevel', 150, '就餐区装修'),
-      },
-      {
-        key: '4',
-        label: `[4] 厨具升级 Lv${shop.kitchenEquipmentLevel}/${caps.kitchenEquipmentLevel}（160 金币）`,
-        cost: 160,
-        action: () => upgradeMsg('kitchenEquipmentLevel', 160, '厨具升级'),
-      },
-      {
-        key: '5',
-        label: `[5] 厨师人数 ${shop.chefStations}/${caps.chefStations}（180 金币）`,
-        cost: 180,
-        action: () => upgradeMsg('chefStations', 180, '厨师人数'),
-      },
-      {
-        key: '6',
-        label: `[6] 服务培训 Lv${shop.waiterTrainingLevel}/${caps.waiterTrainingLevel}（150 金币）`,
-        cost: 150,
-        action: () => upgradeMsg('waiterTrainingLevel', 150, '服务培训'),
-      },
-      {
-        key: '7',
-        label: `[7] 服务员人数 ${shop.waiters}/${caps.waiters}（170 金币）`,
-        cost: 170,
-        action: () => upgradeMsg('waiters', 170, '服务员人数'),
-      },
-      {
-        key: '8',
-        label: `[8] 就餐座位 ${shop.customerSeats}/${caps.customerSeats}（165 金币）`,
-        cost: 165,
-        action: () => upgradeMsg('customerSeats', 165, '就餐座位'),
-      },
+      { key: '1', action: () => upgradeMsg('expansionLevel', 120, '扩建') },
+      { key: '2', action: () => upgradeMsg('waitingDecorLevel', 140, '等位区装修') },
+      { key: '3', action: () => upgradeMsg('diningDecorLevel', 150, '就餐区装修') },
+      { key: '4', action: () => upgradeMsg('kitchenEquipmentLevel', 160, '厨具升级') },
+      { key: '5', action: () => upgradeMsg('chefStations', 180, '厨师人数') },
+      { key: '6', action: () => upgradeMsg('waiterTrainingLevel', 150, '服务培训') },
+      { key: '7', action: () => upgradeMsg('waiters', 170, '服务员人数') },
+      { key: '8', action: () => upgradeMsg('customerSeats', 165, '就餐座位') },
     ];
+  }
+
+  private getEquipOptions(): Array<{ label: string; itemId: string | null }> {
+    const slots = gameState.snapshot.airship.slots[this.selectedRegion];
+    const slot = slots[this.selectedSlotIndex];
+    if (!slot || !slot.unlocked) {
+      return [];
+    }
+
+    const options: Array<{ label: string; itemId: string | null }> = [{ label: '卸下当前装备', itemId: null }];
+    const ids = gameState.getCompatibleInventory(this.selectedRegion, this.selectedSlotIndex);
+    for (const itemId of ids) {
+      const item = AIRSHIP_ITEMS[itemId];
+      const count = gameState.snapshot.airship.inventory[itemId] ?? 0;
+      if (!item || count <= 0) {
+        continue;
+      }
+      options.push({ label: `${item.name}  x${count}`, itemId });
+    }
+
+    return options;
   }
 
   private refreshView(note: string): void {
     const state = gameState.snapshot;
-    const options = this.getOptions();
-
-    if (this.tab === 'airship') {
-      this.shopGraphics.setVisible(false);
-      this.shopStarText.setVisible(false);
-      for (const text of this.shopSectionTexts) {
-        text.setVisible(false);
-      }
-      for (const title of this.shopZoneTitles) {
-        title.setVisible(false);
-      }
-
-      this.infoText.setText([
-        `金币: ${state.gold}`,
-        `普通食材: ${state.ingredients}  稀有食材: ${state.rareIngredients}`,
-        `战机: 火力Lv${state.airship.firepowerLv} 射速Lv${state.airship.rateLv} 机体Lv${state.airship.hullLv}`,
-        `店铺: 星级 ${state.shop.stars}★ 口碑 ${state.shop.reputation}`,
-        `      座位 ${state.shop.customerSeats} 工位 ${state.shop.chefStations} 服务员 ${state.shop.waiters}`,
-      ]);
-      this.tabText.setText('当前页面：战机升级（A/D 可切换）');
-      this.optionsText.setVisible(true);
-      this.optionsText.setText(options.map((x) => x.label).join('\n'));
-      this.noteText.setText(note);
-      return;
-    }
+    const airshipStats = gameState.getAirshipCombatStats();
 
     this.infoText.setText([
       `金币: ${state.gold}`,
       `普通食材: ${state.ingredients}  稀有食材: ${state.rareIngredients}`,
-      `店铺状态: 星级 ${state.shop.stars}★  口碑 ${state.shop.reputation}`,
-      `座位 ${state.shop.customerSeats}  工位 ${state.shop.chefStations}  服务员 ${state.shop.waiters}`,
+      `战机: 商店Lv${state.airship.shopLevel}  护盾 ${Math.floor(airshipStats.shieldMax)}  机体加成 ${Math.floor(airshipStats.hpBonus)}`,
+      `店铺: 星级 ${state.shop.stars}★  口碑 ${state.shop.reputation}`,
     ]);
-    this.tabText.setText('当前页面：店铺升级（A/D 可切换）');
-    this.optionsText.setVisible(false);
 
-    this.renderShopLayout();
+    if (this.tab === 'airship') {
+      this.tabText.setText('当前页面：战机拼装与采购（A/D 可切换）');
+      this.renderAirshipPanel();
+      this.hideShopPanel();
+      this.noteText.setText(note);
+      return;
+    }
+
+    this.tabText.setText('当前页面：店铺升级（A/D 可切换）');
+    this.hideAirshipPanel();
+    this.renderShopPanel();
     this.noteText.setText(note);
   }
 
-  private renderShopLayout(): void {
+  private hideAirshipPanel(): void {
+    this.airshipGraphics.setVisible(false);
+    this.airshipShopTitle.setVisible(false);
+    this.airshipShopText.setVisible(false);
+    this.airshipWarehouseTitle.setVisible(false);
+    this.airshipWarehouseText.setVisible(false);
+    this.popupContainer.setVisible(false);
+    for (const region of AIRSHIP_REGION_ORDER) {
+      this.airshipRegionTexts[region].setVisible(false);
+    }
+  }
+
+  private hideShopPanel(): void {
+    this.shopGraphics.setVisible(false);
+    this.shopStarText.setVisible(false);
+    for (const text of this.shopSectionTexts) {
+      text.setVisible(false);
+    }
+    for (const title of this.shopZoneTitles) {
+      title.setVisible(false);
+    }
+  }
+
+  private renderAirshipPanel(): void {
+    const state = gameState.snapshot;
+    const slots = state.airship.slots;
+    const { width } = this.scale;
+    const leftX = 16;
+    const leftW = Math.min(470, Math.floor(width * 0.42));
+    const rightX = leftX + leftW + 14;
+    const rightW = Math.max(260, width - rightX - 16);
+
+    this.airshipGraphics.clear();
+    this.airshipGraphics.setVisible(true);
+    this.airshipShopTitle.setVisible(true);
+    this.airshipShopText.setVisible(true);
+    for (const region of AIRSHIP_REGION_ORDER) {
+      this.airshipRegionTexts[region].setVisible(true);
+    }
+
+    const nodeW = Math.floor(leftW * 0.44);
+    const nodeH = 96;
+    const gapX = leftW - nodeW * 2;
+    const wingY = 270;
+    const regionBoxes: Record<AirshipRegion, { x: number; y: number; w: number; h: number }> = {
+      cabin: { x: leftX + Math.floor((leftW - nodeW) / 2), y: 176, w: nodeW, h: 86 },
+      leftWing: { x: leftX, y: wingY, w: nodeW, h: nodeH },
+      rightWing: { x: leftX + nodeW + gapX, y: wingY, w: nodeW, h: nodeH },
+      body: { x: leftX + Math.floor((leftW - nodeW) / 2), y: 376, w: nodeW, h: nodeH },
+    };
+
+    for (const region of AIRSHIP_REGION_ORDER) {
+      const box = regionBoxes[region];
+      const isRegionSelected = this.mainFocus === 'ship' && this.panelMode === 'main' && this.selectedRegion === region;
+      this.airshipGraphics.fillStyle(0x0f1728, 0.9);
+      this.airshipGraphics.fillRect(box.x, box.y, box.w, box.h);
+      this.airshipGraphics.lineStyle(isRegionSelected ? 2 : 1, isRegionSelected ? 0x67e8f9 : 0x2f4160, 1);
+      this.airshipGraphics.strokeRect(box.x, box.y, box.w, box.h);
+
+      const regionSlots = slots[region];
+      const unlocked = regionSlots.filter((slot) => slot.unlocked).length;
+      const equipped = regionSlots.filter((slot) => slot.unlocked && slot.itemId).length;
+      this.airshipRegionTexts[region].setPosition(box.x + 8, box.y + 8).setText([
+        `${this.getRegionLabel(region)}`,
+        `槽位 ${equipped}/${unlocked}`,
+        this.getRegionEquipSummary(region),
+      ]);
+    }
+
+    const shopX = rightX;
+    const shopY = 160;
+    const shopW = rightW;
+    const shopH = 274;
+    this.airshipGraphics.fillStyle(0x0f1728, 0.9);
+    this.airshipGraphics.fillRect(shopX, shopY, shopW, shopH);
+    this.airshipGraphics.lineStyle(this.mainFocus === 'shop' && this.panelMode === 'main' ? 2 : 1, this.mainFocus === 'shop' && this.panelMode === 'main' ? 0x67e8f9 : 0x2f4160, 1);
+    this.airshipGraphics.strokeRect(shopX, shopY, shopW, shopH);
+
+    const offers = state.airship.offers;
+    this.selectedOfferIndex = Phaser.Math.Clamp(this.selectedOfferIndex, 0, Math.max(0, offers.length - 1));
+    this.airshipShopTitle.setPosition(shopX + 10, shopY + 10).setText(`战机商店 Lv${state.airship.shopLevel}（每日刷新）`);
+    this.airshipShopText.setPosition(shopX + 10, shopY + 36);
+
+    if (offers.length <= 0) {
+      this.airshipShopText.setText('今日暂无商品');
+    } else {
+      const lines = offers.map((offer, index) => {
+        const selected = this.mainFocus === 'shop' && this.panelMode === 'main' && this.selectedOfferIndex === index;
+        return `${selected ? '> ' : '  '}${this.getOfferText(offer)}`;
+      });
+      this.airshipShopText.setText(lines.slice(0, 8).join('\n'));
+    }
+
+    const warehouseY = shopY + shopH + 10;
+    const warehouseH = 138;
+    this.airshipGraphics.fillStyle(0x0f1728, 0.9);
+    this.airshipGraphics.fillRect(shopX, warehouseY, shopW, warehouseH);
+    this.airshipGraphics.lineStyle(1, 0x2f4160, 1);
+    this.airshipGraphics.strokeRect(shopX, warehouseY, shopW, warehouseH);
+    const visibleLines = Math.max(3, Math.floor((warehouseH - 44) / 22));
+    const warehouse = this.getWarehouseLines(visibleLines);
+    this.airshipWarehouseTitle
+      .setVisible(true)
+      .setPosition(shopX + 10, warehouseY + 8)
+      .setText(`仓库（持有装备） ${warehouse.page + 1}/${warehouse.pageCount}`);
+    this.airshipWarehouseText
+      .setVisible(true)
+      .setPosition(shopX + 10, warehouseY + 30)
+      .setText(warehouse.text);
+
+    this.renderPopup();
+  }
+
+  private renderPopup(): void {
+    if (this.panelMode === 'main') {
+      this.popupContainer.setVisible(false);
+      return;
+    }
+
+    const slots = gameState.snapshot.airship.slots[this.selectedRegion];
+    this.popupContainer.setVisible(true);
+    const { width, height } = this.scale;
+    const popupW = Math.min(440, Math.floor(width * 0.44));
+    const popupH = Math.min(300, Math.floor(height * 0.52));
+    const popupX = width - popupW / 2 - 16;
+    const popupY = 160 + popupH / 2 + 20;
+    this.popupBg.setPosition(popupX, popupY).setSize(popupW, popupH);
+    this.popupTitle.setPosition(popupX - popupW / 2 + 14, popupY - popupH / 2 + 14);
+    this.popupList.setPosition(popupX - popupW / 2 + 14, popupY - popupH / 2 + 44);
+
+    if (this.panelMode === 'slot') {
+      this.popupTitle.setText(`${this.getRegionLabel(this.selectedRegion)} - 选择槽位`);
+      const lines = slots.map((slot, index) => {
+        const selected = index === this.selectedSlotIndex;
+        const name = slot.itemId ? AIRSHIP_ITEMS[slot.itemId]?.name ?? slot.itemId : '空';
+        const lockLabel = slot.unlocked ? '' : '（未解锁）';
+        return `${selected ? '> ' : '  '}槽${index + 1} ${name}${lockLabel}`;
+      });
+      this.popupList.setText(lines.join('\n'));
+      return;
+    }
+
+    this.popupTitle.setText(`${this.getRegionLabel(this.selectedRegion)} - 选择装备`);
+    const options = this.getEquipOptions();
+    if (options.length <= 0) {
+      this.popupList.setText('没有可用装备\n[Esc] 返回');
+      return;
+    }
+
+    this.selectedEquipIndex = Phaser.Math.Clamp(this.selectedEquipIndex, 0, options.length - 1);
+    const lines = options.map((option, index) => `${this.selectedEquipIndex === index ? '> ' : '  '}${option.label}`);
+    this.popupList.setText(lines.join('\n'));
+  }
+
+  private getRegionLabel(region: AirshipRegion): string {
+    if (region === 'cabin') {
+      return '机舱';
+    }
+    if (region === 'leftWing') {
+      return '左机翼';
+    }
+    if (region === 'rightWing') {
+      return '右机翼';
+    }
+    return '机体';
+  }
+
+  private getRegionEquipSummary(region: AirshipRegion): string {
+    const slots = gameState.snapshot.airship.slots[region];
+    const equipped = slots
+      .filter((slot) => slot.unlocked && slot.itemId)
+      .map((slot) => AIRSHIP_ITEMS[slot.itemId ?? '']?.name ?? '')
+      .filter((name) => name.length > 0);
+    if (equipped.length <= 0) {
+      return '无装备';
+    }
+    return equipped.slice(0, 2).join('/');
+  }
+
+  private getOfferText(offer: AirshipShopOffer): string {
+    const rarity = '★'.repeat(offer.rarity);
+    return `${offer.label} ${rarity}（${offer.cost} 金币）`;
+  }
+
+  private getWarehouseLines(visibleLines: number): { text: string; page: number; pageCount: number } {
+    const snapshot = gameState.snapshot;
+    const counts: Record<string, number> = { ...snapshot.airship.inventory };
+    for (const region of AIRSHIP_REGION_ORDER) {
+      for (const slot of snapshot.airship.slots[region]) {
+        if (!slot.itemId) {
+          continue;
+        }
+        counts[slot.itemId] = (counts[slot.itemId] ?? 0) + 1;
+      }
+    }
+
+    const lines = Object.entries(counts)
+      .map(([itemId, count]) => ({ item: AIRSHIP_ITEMS[itemId], count }))
+      .filter((x) => Boolean(x.item))
+      .sort((a, b) => (b.item?.rarity ?? 0) - (a.item?.rarity ?? 0))
+      .map((x) => `${x.item?.name} x${x.count}`);
+    if (lines.length <= 0) {
+      this.warehousePage = 0;
+      return { text: '暂无装备', page: 0, pageCount: 1 };
+    }
+
+    const pageCount = Math.max(1, Math.ceil(lines.length / visibleLines));
+    this.warehousePage = Phaser.Math.Clamp(this.warehousePage, 0, pageCount - 1);
+    const start = this.warehousePage * visibleLines;
+    const pageLines = lines.slice(start, start + visibleLines);
+    return { text: pageLines.join('\n'), page: this.warehousePage, pageCount };
+  }
+
+  private renderShopPanel(): void {
     const state = gameState.snapshot;
     const shop = state.shop;
     const caps = gameState.getShopCapsForStar(shop.stars);
     const starCost = 260 + shop.stars * 120;
+    const { width } = this.scale;
 
     this.shopGraphics.clear();
     this.shopGraphics.setVisible(true);
-    const zones = [
-      { x: 16 },
-      { x: 250 },
-      { x: 484 },
-      { x: 718 },
-    ];
-    for (const zone of zones) {
+    for (const text of this.shopSectionTexts) {
+      text.setVisible(true);
+    }
+    for (const title of this.shopZoneTitles) {
+      title.setVisible(true);
+    }
+    this.shopStarText.setVisible(true);
+
+    const margin = 12;
+    const gap = 10;
+    const columns = 4;
+    const zoneW = Math.floor((width - margin * 2 - gap * (columns - 1)) / columns);
+    const zoneH = 260;
+    const zoneY = 188;
+
+    for (let i = 0; i < columns; i += 1) {
+      const x = margin + i * (zoneW + gap);
       this.shopGraphics.fillStyle(0x0f1728, 0.88);
-      this.shopGraphics.fillRect(zone.x, 188, 226, 260);
+      this.shopGraphics.fillRect(x, zoneY, zoneW, zoneH);
       this.shopGraphics.lineStyle(1, 0x2f4160, 1);
-      this.shopGraphics.strokeRect(zone.x, 188, 226, 260);
-      this.shopGraphics.fillStyle(0x93c5fd, 1);
-      this.shopGraphics.fillRect(zone.x + 8, 196, 80, 16);
-      this.shopGraphics.fillStyle(0x111a2b, 1);
-      this.shopGraphics.fillRect(zone.x + 8, 196, 80, 16);
-      this.shopSectionTexts[zones.indexOf(zone)].setVisible(true);
-      this.shopSectionTexts[zones.indexOf(zone)].setText('');
-      this.shopSectionTexts[zones.indexOf(zone)].setPosition(zone.x + 12, 206);
-      this.shopSectionTexts[zones.indexOf(zone)].setColor('#c3f0ca');
-      this.shopZoneTitles[zones.indexOf(zone)].setVisible(true);
+      this.shopGraphics.strokeRect(x, zoneY, zoneW, zoneH);
+      this.shopZoneTitles[i].setPosition(x + 12, 194);
+      this.shopSectionTexts[i].setPosition(x + 12, 206);
+      this.shopSectionTexts[i].setWordWrapWidth(Math.max(120, zoneW - 20));
     }
 
-    this.shopStarText.setVisible(true);
     this.shopStarText.setText(`[S] 店铺升星 ${shop.stars}★ -> ${Math.min(3, shop.stars + 1)}★（${starCost} 金币）`);
 
     this.shopSectionTexts[0].setText(
@@ -320,8 +705,6 @@ export class UpgradeScene extends Phaser.Scene {
       `[3] 就餐区装修 Lv${shop.diningDecorLevel}/${caps.diningDecorLevel}（150 金币）\n` +
       `[8] 就餐座位 ${shop.customerSeats}/${caps.customerSeats}（165 金币）`,
     );
-    this.shopSectionTexts[3].setText(
-      `[2] 等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`,
-    );
+    this.shopSectionTexts[3].setText(`[2] 等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`);
   }
 }

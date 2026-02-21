@@ -60,6 +60,7 @@ export class NightScene extends Phaser.Scene {
     s: Phaser.Input.Keyboard.Key;
     d: Phaser.Input.Keyboard.Key;
     space: Phaser.Input.Keyboard.Key;
+    f: Phaser.Input.Keyboard.Key;
     pause: Phaser.Input.Keyboard.Key;
   };
   private player!: Phaser.GameObjects.Rectangle;
@@ -71,6 +72,9 @@ export class NightScene extends Phaser.Scene {
   private hpBarBg!: Phaser.GameObjects.Rectangle;
   private hpBarFill!: Phaser.GameObjects.Rectangle;
   private hpBarLabel!: Phaser.GameObjects.Text;
+  private shieldBarBg!: Phaser.GameObjects.Rectangle;
+  private shieldBarFill!: Phaser.GameObjects.Rectangle;
+  private shieldBarLabel!: Phaser.GameObjects.Text;
   private energyBarBg!: Phaser.GameObjects.Rectangle;
   private energyBarFill!: Phaser.GameObjects.Rectangle;
   private energyBarLabel!: Phaser.GameObjects.Text;
@@ -97,6 +101,19 @@ export class NightScene extends Phaser.Scene {
 
   private playerHp = 100;
   private maxPlayerHp = 100;
+  private playerShield = 0;
+  private maxPlayerShield = 0;
+  private invulnerableUntil = 0;
+  private lastJumpAt = -9999;
+  private jumpCooldownMs = 0;
+  private jumpDistance = 0;
+  private jumpIFrameMs = 0;
+  private moveSpeed = 180;
+  private fireIntervalScale = 1;
+  private bulletDamage = 1;
+  private ultimateDamage = 6;
+  private shieldRegenPerSec = 0;
+  private hasSuperWeapon = false;
   private kills = 0;
   private loot = {
     gold: 0,
@@ -114,6 +131,19 @@ export class NightScene extends Phaser.Scene {
     this.ended = false;
     this.maxPlayerHp = this.getMaxPlayerHp();
     this.playerHp = this.maxPlayerHp;
+    this.maxPlayerShield = this.getMaxShield();
+    this.playerShield = this.maxPlayerShield;
+    this.jumpCooldownMs = this.getJumpCooldownMs();
+    this.jumpDistance = this.getJumpDistance();
+    this.jumpIFrameMs = this.getJumpIFrameMs();
+    this.moveSpeed = this.getMoveSpeed();
+    this.fireIntervalScale = this.getFireIntervalScale();
+    this.bulletDamage = this.getConfiguredBulletDamage();
+    this.ultimateDamage = this.getConfiguredUltimateDamage();
+    this.shieldRegenPerSec = this.getShieldRegenPerSec();
+    this.hasSuperWeapon = this.getHasSuperWeapon();
+    this.lastJumpAt = -9999;
+    this.invulnerableUntil = 0;
     this.kills = 0;
     this.lastShotAt = 0;
     this.lastTouchedAt = -9999;
@@ -148,15 +178,23 @@ export class NightScene extends Phaser.Scene {
     this.hpBarBg = this.add.rectangle(16, 68, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
     this.hpBarFill = this.add.rectangle(16, 68, 220, 10, 0x6ee7b7).setOrigin(0, 0.5);
 
-    this.energyBarLabel = this.add.text(16, 84, '', {
+    this.shieldBarLabel = this.add.text(16, 84, '', {
       fontFamily: 'monospace',
       fontSize: '12px',
       color: '#f8f8f2',
     });
-    this.energyBarBg = this.add.rectangle(16, 108, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
-    this.energyBarFill = this.add.rectangle(16, 108, 220, 10, 0x7dd3fc).setOrigin(0, 0.5);
+    this.shieldBarBg = this.add.rectangle(16, 108, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
+    this.shieldBarFill = this.add.rectangle(16, 108, 220, 10, 0x60a5fa).setOrigin(0, 0.5);
 
-    this.statsText = this.add.text(16, 124, '', {
+    this.energyBarLabel = this.add.text(16, 124, '', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#f8f8f2',
+    });
+    this.energyBarBg = this.add.rectangle(16, 148, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
+    this.energyBarFill = this.add.rectangle(16, 148, 220, 10, 0x7dd3fc).setOrigin(0, 0.5);
+
+    this.statsText = this.add.text(16, 164, '', {
       fontFamily: 'monospace',
       fontSize: '13px',
       color: '#f8f8f2',
@@ -179,6 +217,7 @@ export class NightScene extends Phaser.Scene {
       s: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.S),
       d: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
       space: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      f: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.F),
       pause: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.P),
     };
 
@@ -236,12 +275,14 @@ export class NightScene extends Phaser.Scene {
     this.trySpawnEnemies();
 
     this.updatePlayer(dt);
+    this.tryJump();
     this.tryShoot();
     this.tryUltimate();
     this.updateBullets(dt);
     this.updateEnemies(dt);
     this.updateVenomOrbs(dt);
     this.updateDrops();
+    this.regenShield(dt);
     this.refreshHud();
   }
 
@@ -264,12 +305,11 @@ export class NightScene extends Phaser.Scene {
   }
 
   private updatePlayer(dt: number): void {
-    const speed = 180;
     const moveX = (this.cursors.right?.isDown || this.keys.d.isDown ? 1 : 0) - (this.cursors.left?.isDown || this.keys.a.isDown ? 1 : 0);
     const moveY = (this.cursors.down?.isDown || this.keys.s.isDown ? 1 : 0) - (this.cursors.up?.isDown || this.keys.w.isDown ? 1 : 0);
 
-    this.player.x += moveX * speed * dt;
-    this.player.y += moveY * speed * dt;
+    this.player.x += moveX * this.moveSpeed * dt;
+    this.player.y += moveY * this.moveSpeed * dt;
 
     this.player.x = Phaser.Math.Clamp(this.player.x, 16, this.scale.width - 16);
     this.player.y = Phaser.Math.Clamp(this.player.y, 16, this.scale.height - 16);
@@ -295,13 +335,16 @@ export class NightScene extends Phaser.Scene {
       body: bulletBody,
       vx: Math.cos(angle) * this.bulletSpeed,
       vy: Math.sin(angle) * this.bulletSpeed,
-      damage: this.getBulletDamage(),
+      damage: this.bulletDamage,
     });
     this.lastShotAt = this.time.now;
   }
 
   private tryUltimate(): void {
-    if (!Phaser.Input.Keyboard.JustDown(this.keys.space)) {
+    if (!Phaser.Input.Keyboard.JustDown(this.keys.f)) {
+      return;
+    }
+    if (!this.hasSuperWeapon) {
       return;
     }
     if (this.getUltimateBeans() < 1) {
@@ -314,7 +357,7 @@ export class NightScene extends Phaser.Scene {
 
     for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
       const enemy = this.enemies[i];
-      enemy.hp -= this.getUltimateDamage();
+      enemy.hp -= this.ultimateDamage;
       if (enemy.hp <= 0) {
         this.killEnemyAt(i);
       }
@@ -324,6 +367,38 @@ export class NightScene extends Phaser.Scene {
       this.venomOrbs[i].body.destroy();
       this.venomOrbs.splice(i, 1);
     }
+  }
+
+  private tryJump(): void {
+    if (!Phaser.Input.Keyboard.JustDown(this.keys.space)) {
+      return;
+    }
+    if (this.jumpDistance <= 0 || this.jumpCooldownMs <= 0) {
+      return;
+    }
+    if (this.time.now - this.lastJumpAt < this.jumpCooldownMs) {
+      return;
+    }
+
+    const pointer = this.input.activePointer;
+    const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, pointer.worldX, pointer.worldY);
+    this.player.x += Math.cos(angle) * this.jumpDistance;
+    this.player.y += Math.sin(angle) * this.jumpDistance;
+    this.player.x = Phaser.Math.Clamp(this.player.x, 16, this.scale.width - 16);
+    this.player.y = Phaser.Math.Clamp(this.player.y, 16, this.scale.height - 16);
+
+    this.lastJumpAt = this.time.now;
+    this.invulnerableUntil = Math.max(this.invulnerableUntil, this.time.now + this.jumpIFrameMs);
+
+    const afterImage = this.add.rectangle(this.player.x, this.player.y, 18, 18, 0xa5f3fc, 0.55).setDepth(3);
+    this.tweens.add({
+      targets: afterImage,
+      alpha: 0,
+      scaleX: 1.4,
+      scaleY: 1.4,
+      duration: 180,
+      onComplete: () => afterImage.destroy(),
+    });
   }
 
   private playUltimateEffect(): void {
@@ -485,8 +560,27 @@ export class NightScene extends Phaser.Scene {
   }
 
   private applyDamage(amount: number): void {
-    this.playerHp = Math.max(0, this.playerHp - amount);
-    this.player.setFillStyle(0xff6b6b);
+    if (this.time.now < this.invulnerableUntil) {
+      return;
+    }
+
+    let remaining = amount;
+    if (this.playerShield > 0) {
+      const absorbed = Math.min(this.playerShield, remaining);
+      this.playerShield -= absorbed;
+      remaining -= absorbed;
+      if (absorbed > 0) {
+        this.player.setFillStyle(0x93c5fd);
+      }
+    }
+    if (remaining > 0) {
+      this.playerHp = Math.max(0, this.playerHp - remaining);
+      this.player.setFillStyle(0xff6b6b);
+    }
+
+    if (remaining <= 0) {
+      this.player.setFillStyle(0x93c5fd);
+    }
     this.cameras.main.shake(80, 0.0035);
     this.tweens.add({
       targets: this.player,
@@ -735,11 +829,22 @@ export class NightScene extends Phaser.Scene {
     this.hpBarFill.fillColor = hpRatio > 0.6 ? 0x6ee7b7 : hpRatio > 0.3 ? 0xfbbf24 : 0xef4444;
     this.hpBarLabel.setText(`生命 ${this.playerHp}/${this.maxPlayerHp}`);
 
+    const shieldRatio = this.maxPlayerShield > 0 ? Phaser.Math.Clamp(this.playerShield / this.maxPlayerShield, 0, 1) : 0;
+    this.shieldBarBg.fillAlpha = this.maxPlayerShield > 0 ? 1 : 0.35;
+    this.shieldBarFill.width = 220 * shieldRatio;
+    this.shieldBarFill.fillColor = 0x60a5fa;
+    this.shieldBarLabel.setText(
+      this.maxPlayerShield > 0 ? `护盾 ${Math.floor(this.playerShield)}/${Math.floor(this.maxPlayerShield)}` : '护盾 未安装',
+    );
+
     const energyProgress = this.getUltimateCharge() / this.ultimateEnergyCost;
     this.energyBarBg.fillAlpha = this.getUltimateBeans() > 0 ? 1 : 0.85;
     this.energyBarFill.width = 220 * energyProgress;
     this.energyBarLabel.setText(`能量 ${this.getUltimateCharge()}/${this.ultimateEnergyCost}  豆 ${this.getUltimateBeans()}`);
-    this.statsText.setText(`击杀 ${this.kills} | 大招消耗 1 豆`);
+    const jumpCdLeft = this.jumpCooldownMs > 0 ? Math.max(0, (this.jumpCooldownMs - (this.time.now - this.lastJumpAt)) / 1000) : 0;
+    this.statsText.setText(
+      `击杀 ${this.kills} | 大招[F] ${this.hasSuperWeapon ? '1豆' : '未安装'} | 跃迁[Space] ${this.jumpDistance > 0 ? `${jumpCdLeft.toFixed(1)}s` : '未安装'}`,
+    );
     this.lootText.setText([
       `普通食材 ${this.loot.ingredients}`,
       `稀有食材 ${this.loot.rareIngredients}`,
@@ -755,24 +860,70 @@ export class NightScene extends Phaser.Scene {
   }
 
   private getFireIntervalMs(): number {
-    const lv = gameState.snapshot.airship.rateLv;
-    const factor = Math.max(0.55, 1 - lv * 0.08);
+    const factor = Phaser.Math.Clamp(this.fireIntervalScale, 0.45, 1.3);
     return Math.floor(this.fireIntervalMs * factor);
   }
 
-  private getBulletDamage(): number {
-    const lv = gameState.snapshot.airship.firepowerLv;
-    return 1 + lv * 0.25;
-  }
-
-  private getUltimateDamage(): number {
-    const lv = gameState.snapshot.airship.firepowerLv;
-    return 5 + lv;
-  }
-
   private getMaxPlayerHp(): number {
-    const lv = gameState.snapshot.airship.hullLv;
-    return 100 + lv * 12;
+    const stats = gameState.getAirshipCombatStats();
+    return 100 + Math.floor(stats.hpBonus);
+  }
+
+  private getMaxShield(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return Math.floor(stats.shieldMax);
+  }
+
+  private getShieldRegenPerSec(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return stats.shieldRegenPerSec;
+  }
+
+  private getMoveSpeed(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return 180 + stats.moveSpeedBonus;
+  }
+
+  private getFireIntervalScale(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return 1 - stats.fireRateBonus;
+  }
+
+  private getJumpDistance(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return stats.jumpDistance;
+  }
+
+  private getJumpCooldownMs(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return stats.jumpCooldownMs;
+  }
+
+  private getJumpIFrameMs(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return stats.jumpIFrameMs;
+  }
+
+  private getHasSuperWeapon(): boolean {
+    const stats = gameState.getAirshipCombatStats();
+    return stats.hasSuperWeapon;
+  }
+
+  private regenShield(dt: number): void {
+    if (this.maxPlayerShield <= 0 || this.playerShield >= this.maxPlayerShield || this.shieldRegenPerSec <= 0) {
+      return;
+    }
+    this.playerShield = Math.min(this.maxPlayerShield, this.playerShield + this.shieldRegenPerSec * dt);
+  }
+
+  private getConfiguredBulletDamage(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return 1 + stats.bulletDamageBonus;
+  }
+
+  private getConfiguredUltimateDamage(): number {
+    const stats = gameState.getAirshipCombatStats();
+    return 6 + Math.round(6 * stats.ultimatePowerBonus);
   }
 
   private finishNight(wonByTime: boolean): void {
@@ -848,7 +999,7 @@ export class NightScene extends Phaser.Scene {
     const lines = this.add.text(
       width / 2,
       height / 2 - 10,
-      '操作指南\nWASD/方向键: 移动\n鼠标: 瞄准\n按住左键: 连续射击\nSpace: 释放大招\n\nEsc/P: 继续\nR: 重开本夜\nQ: 直接结算',
+      '操作指南\nWASD/方向键: 移动\n鼠标: 瞄准\n按住左键: 连续射击\nF: 释放大招\nSpace: 跃迁闪避（需安装）\n\nEsc/P: 继续\nR: 重开本夜\nQ: 直接结算',
       {
       fontFamily: 'monospace',
       fontSize: '15px',
