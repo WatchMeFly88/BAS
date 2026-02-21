@@ -195,6 +195,7 @@ export class DayScene extends Phaser.Scene {
     this.logLines = ['营业开始。顾客将自动入店点餐。'];
 
     this.rebuildStations();
+    this.spawnInitialCustomers();
   }
 
   private rebuildStations(): void {
@@ -254,6 +255,20 @@ export class DayScene extends Phaser.Scene {
         this.waitingQueue.push(customer);
       }
       this.nextArrivalAtMs += this.computeNextArrivalDeltaMs();
+    }
+  }
+
+  private spawnInitialCustomers(): void {
+    const initial = Phaser.Math.Between(1, 2);
+    for (let i = 0; i < initial; i += 1) {
+      const customer = this.createCustomer();
+      if (!customer) {
+        continue;
+      }
+      this.waitingQueue.push(customer);
+    }
+    if (this.waitingQueue.length > 0) {
+      this.pushLog(`开店即有 ${this.waitingQueue.length} 位顾客到店。`);
     }
   }
 

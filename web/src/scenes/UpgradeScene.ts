@@ -15,6 +15,10 @@ export class UpgradeScene extends Phaser.Scene {
   private tabText!: Phaser.GameObjects.Text;
   private optionsText!: Phaser.GameObjects.Text;
   private noteText!: Phaser.GameObjects.Text;
+  private shopGraphics!: Phaser.GameObjects.Graphics;
+  private shopStarText!: Phaser.GameObjects.Text;
+  private shopSectionTexts!: Phaser.GameObjects.Text[];
+  private shopZoneTitles!: Phaser.GameObjects.Text[];
   private tab: Tab = 'airship';
 
   constructor() {
@@ -51,6 +55,24 @@ export class UpgradeScene extends Phaser.Scene {
       color: '#ffd166',
       lineSpacing: 4,
     });
+    this.shopGraphics = this.add.graphics().setVisible(false);
+    this.shopStarText = this.add.text(16, 156, '', {
+      fontFamily: 'monospace',
+      fontSize: '14px',
+      color: '#ffd166',
+    }).setVisible(false);
+    this.shopSectionTexts = [
+      this.add.text(28, 206, '', { fontFamily: 'monospace', fontSize: '13px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      this.add.text(262, 206, '', { fontFamily: 'monospace', fontSize: '13px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      this.add.text(496, 206, '', { fontFamily: 'monospace', fontSize: '13px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+      this.add.text(730, 206, '', { fontFamily: 'monospace', fontSize: '13px', color: '#c3f0ca', lineSpacing: 4 }).setVisible(false),
+    ];
+    this.shopZoneTitles = [
+      this.add.text(28, 194, '后厨区', { fontFamily: 'monospace', fontSize: '12px', color: '#93c5fd' }).setVisible(false),
+      this.add.text(262, 194, '送餐区', { fontFamily: 'monospace', fontSize: '12px', color: '#93c5fd' }).setVisible(false),
+      this.add.text(496, 194, '就餐区', { fontFamily: 'monospace', fontSize: '12px', color: '#93c5fd' }).setVisible(false),
+      this.add.text(730, 194, '等位区', { fontFamily: 'monospace', fontSize: '12px', color: '#93c5fd' }).setVisible(false),
+    ];
 
     this.add.text(16, 506, '[A/D] 切换分页  |  [R] 重置存档  |  [Enter] 开始下一夜', {
       fontFamily: 'monospace',
@@ -215,16 +237,91 @@ export class UpgradeScene extends Phaser.Scene {
     const state = gameState.snapshot;
     const options = this.getOptions();
 
+    if (this.tab === 'airship') {
+      this.shopGraphics.setVisible(false);
+      this.shopStarText.setVisible(false);
+      for (const text of this.shopSectionTexts) {
+        text.setVisible(false);
+      }
+      for (const title of this.shopZoneTitles) {
+        title.setVisible(false);
+      }
+
+      this.infoText.setText([
+        `金币: ${state.gold}`,
+        `普通食材: ${state.ingredients}  稀有食材: ${state.rareIngredients}`,
+        `战机: 火力Lv${state.airship.firepowerLv} 射速Lv${state.airship.rateLv} 机体Lv${state.airship.hullLv}`,
+        `店铺: 星级 ${state.shop.stars}★ 口碑 ${state.shop.reputation}`,
+        `      座位 ${state.shop.customerSeats} 工位 ${state.shop.chefStations} 服务员 ${state.shop.waiters}`,
+      ]);
+      this.tabText.setText('当前页面：战机升级（A/D 可切换）');
+      this.optionsText.setVisible(true);
+      this.optionsText.setText(options.map((x) => x.label).join('\n'));
+      this.noteText.setText(note);
+      return;
+    }
+
     this.infoText.setText([
       `金币: ${state.gold}`,
       `普通食材: ${state.ingredients}  稀有食材: ${state.rareIngredients}`,
-      `战机: 火力Lv${state.airship.firepowerLv} 射速Lv${state.airship.rateLv} 机体Lv${state.airship.hullLv}`,
-      `店铺: 星级 ${state.shop.stars}★ 口碑 ${state.shop.reputation}`,
-      `      座位 ${state.shop.customerSeats} 工位 ${state.shop.chefStations} 服务员 ${state.shop.waiters}`,
+      `店铺状态: 星级 ${state.shop.stars}★  口碑 ${state.shop.reputation}`,
+      `座位 ${state.shop.customerSeats}  工位 ${state.shop.chefStations}  服务员 ${state.shop.waiters}`,
     ]);
+    this.tabText.setText('当前页面：店铺升级（A/D 可切换）');
+    this.optionsText.setVisible(false);
 
-    this.tabText.setText(this.tab === 'airship' ? '当前页面：战机升级（A/D 可切换）' : '当前页面：店铺升级（A/D 可切换）');
-    this.optionsText.setText(options.map((x) => x.label).join('\n'));
+    this.renderShopLayout();
     this.noteText.setText(note);
+  }
+
+  private renderShopLayout(): void {
+    const state = gameState.snapshot;
+    const shop = state.shop;
+    const caps = gameState.getShopCapsForStar(shop.stars);
+    const starCost = 260 + shop.stars * 120;
+
+    this.shopGraphics.clear();
+    this.shopGraphics.setVisible(true);
+    const zones = [
+      { x: 16 },
+      { x: 250 },
+      { x: 484 },
+      { x: 718 },
+    ];
+    for (const zone of zones) {
+      this.shopGraphics.fillStyle(0x0f1728, 0.88);
+      this.shopGraphics.fillRect(zone.x, 188, 226, 260);
+      this.shopGraphics.lineStyle(1, 0x2f4160, 1);
+      this.shopGraphics.strokeRect(zone.x, 188, 226, 260);
+      this.shopGraphics.fillStyle(0x93c5fd, 1);
+      this.shopGraphics.fillRect(zone.x + 8, 196, 80, 16);
+      this.shopGraphics.fillStyle(0x111a2b, 1);
+      this.shopGraphics.fillRect(zone.x + 8, 196, 80, 16);
+      this.shopSectionTexts[zones.indexOf(zone)].setVisible(true);
+      this.shopSectionTexts[zones.indexOf(zone)].setText('');
+      this.shopSectionTexts[zones.indexOf(zone)].setPosition(zone.x + 12, 206);
+      this.shopSectionTexts[zones.indexOf(zone)].setColor('#c3f0ca');
+      this.shopZoneTitles[zones.indexOf(zone)].setVisible(true);
+    }
+
+    this.shopStarText.setVisible(true);
+    this.shopStarText.setText(`[S] 店铺升星 ${shop.stars}★ -> ${Math.min(3, shop.stars + 1)}★（${starCost} 金币）`);
+
+    this.shopSectionTexts[0].setText(
+      `[4] 厨具升级 Lv${shop.kitchenEquipmentLevel}/${caps.kitchenEquipmentLevel}（160 金币）\n` +
+      `[5] 厨师人数 ${shop.chefStations}/${caps.chefStations}（180 金币）`,
+    );
+    this.shopSectionTexts[1].setText(
+      `[6] 服务培训 Lv${shop.waiterTrainingLevel}/${caps.waiterTrainingLevel}（150 金币）\n` +
+      `[7] 服务员人数 ${shop.waiters}/${caps.waiters}（170 金币）`,
+    );
+    this.shopSectionTexts[2].setText(
+      `[1] 扩建 Lv${shop.expansionLevel}/${caps.expansionLevel}（120 金币）\n` +
+      `[3] 就餐区装修 Lv${shop.diningDecorLevel}/${caps.diningDecorLevel}（150 金币）\n` +
+      `[8] 就餐座位 ${shop.customerSeats}/${caps.customerSeats}（165 金币）`,
+    );
+    this.shopSectionTexts[3].setText(
+      `[2] 等位区装修 Lv${shop.waitingDecorLevel}/${caps.waitingDecorLevel}（140 金币）`,
+    );
   }
 }
