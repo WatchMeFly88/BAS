@@ -68,6 +68,12 @@ export class NightScene extends Phaser.Scene {
   private statsText!: Phaser.GameObjects.Text;
   private lootText!: Phaser.GameObjects.Text;
   private pauseMenu!: Phaser.GameObjects.Container;
+  private hpBarBg!: Phaser.GameObjects.Rectangle;
+  private hpBarFill!: Phaser.GameObjects.Rectangle;
+  private hpBarLabel!: Phaser.GameObjects.Text;
+  private energyBarBg!: Phaser.GameObjects.Rectangle;
+  private energyBarFill!: Phaser.GameObjects.Rectangle;
+  private energyBarLabel!: Phaser.GameObjects.Text;
 
   private bullets: Bullet[] = [];
   private venomOrbs: VenomOrb[] = [];
@@ -77,8 +83,11 @@ export class NightScene extends Phaser.Scene {
   private readonly bulletSpeed = 420;
   private readonly fireIntervalMs = 110;
   private readonly nightDurationSec = 45;
+  private readonly maxPlayerHp = 100;
   private readonly touchCooldownMs = 500;
-  private readonly ultimateEnergyCost = 25;
+  private readonly ultimateEnergyCost = 10;
+  private readonly pickupRadius = 52;
+  private readonly pickupMagnetSpeed = 320;
   private lastShotAt = 0;
   private lastTouchedAt = -9999;
   private leftTime = 45;
@@ -103,7 +112,7 @@ export class NightScene extends Phaser.Scene {
   create(): void {
     this.leftTime = this.nightDurationSec;
     this.ended = false;
-    this.playerHp = 100;
+    this.playerHp = this.maxPlayerHp;
     this.kills = 0;
     this.lastShotAt = 0;
     this.lastTouchedAt = -9999;
@@ -122,20 +131,31 @@ export class NightScene extends Phaser.Scene {
     this.spawnAccumulatorMs = 0;
 
     const { width, height } = this.scale;
-    this.add.text(16, 12, `Night ${gameState.snapshot.day}`, { fontFamily: 'monospace', fontSize: '18px', color: '#f4e9ff' });
-    this.add.text(16, 34, 'WASD/Arrow move | LMB fire | Mouse aim | Space ultimate | Enter settle | Esc/P pause', {
-      fontFamily: 'monospace',
-      fontSize: '12px',
-      color: '#9cc0ff',
-    });
+    this.add.text(16, 12, `夜晚 第${gameState.snapshot.day}天`, { fontFamily: 'monospace', fontSize: '18px', color: '#f4e9ff' });
 
-    this.timerText = this.add.text(width - 220, 16, `Time: ${this.leftTime}s`, {
+    this.timerText = this.add.text(width - 220, 16, `剩余: ${this.leftTime}s`, {
       fontFamily: 'monospace',
       fontSize: '16px',
       color: '#f8f8f2',
     });
 
-    this.statsText = this.add.text(16, 56, '', {
+    this.hpBarLabel = this.add.text(16, 44, '', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#f8f8f2',
+    });
+    this.hpBarBg = this.add.rectangle(16, 68, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
+    this.hpBarFill = this.add.rectangle(16, 68, 220, 10, 0x6ee7b7).setOrigin(0, 0.5);
+
+    this.energyBarLabel = this.add.text(16, 84, '', {
+      fontFamily: 'monospace',
+      fontSize: '12px',
+      color: '#f8f8f2',
+    });
+    this.energyBarBg = this.add.rectangle(16, 108, 220, 12, 0x253248).setOrigin(0, 0.5).setStrokeStyle(1, 0x4a5f7a);
+    this.energyBarFill = this.add.rectangle(16, 108, 220, 10, 0x7dd3fc).setOrigin(0, 0.5);
+
+    this.statsText = this.add.text(16, 124, '', {
       fontFamily: 'monospace',
       fontSize: '13px',
       color: '#f8f8f2',
@@ -194,7 +214,7 @@ export class NightScene extends Phaser.Scene {
           return;
         }
         this.leftTime -= 1;
-        this.timerText.setText(`Time: ${this.leftTime}s`);
+        this.timerText.setText(`剩余: ${this.leftTime}s`);
         if (this.leftTime <= 0) {
           this.finishNight(true);
         }
@@ -283,13 +303,13 @@ export class NightScene extends Phaser.Scene {
     if (!Phaser.Input.Keyboard.JustDown(this.keys.space)) {
       return;
     }
-    if (this.loot.energy < this.ultimateEnergyCost) {
+    if (this.getUltimateBeans() < 1) {
       return;
     }
 
     this.loot.energy -= this.ultimateEnergyCost;
-    this.add.circle(this.player.x, this.player.y, 10, 0x9d4edd, 0.4).setDepth(1);
-    this.cameras.main.shake(90, 0.002);
+    this.playUltimateEffect();
+    this.cameras.main.shake(120, 0.003);
 
     for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
       const enemy = this.enemies[i];
@@ -298,6 +318,36 @@ export class NightScene extends Phaser.Scene {
         this.killEnemyAt(i);
       }
     }
+
+    for (let i = this.venomOrbs.length - 1; i >= 0; i -= 1) {
+      this.venomOrbs[i].body.destroy();
+      this.venomOrbs.splice(i, 1);
+    }
+  }
+
+  private playUltimateEffect(): void {
+    const { width, height } = this.scale;
+
+    const flash = this.add.rectangle(width / 2, height / 2, width, height, 0xc77dff, 0.35).setDepth(8);
+    this.tweens.add({
+      targets: flash,
+      alpha: 0,
+      duration: 160,
+      onComplete: () => flash.destroy(),
+    });
+
+    const wave = this.add.circle(this.player.x, this.player.y, 12, 0x9d4edd, 0.15).setStrokeStyle(3, 0xe0aaff, 0.95).setDepth(7);
+    const maxRadius = Math.hypot(width, height);
+    const targetScale = maxRadius / 12;
+    this.tweens.add({
+      targets: wave,
+      scaleX: targetScale,
+      scaleY: targetScale,
+      alpha: 0,
+      duration: 260,
+      ease: 'Quad.Out',
+      onComplete: () => wave.destroy(),
+    });
   }
 
   private updateBullets(dt: number): void {
@@ -536,7 +586,14 @@ export class NightScene extends Phaser.Scene {
   private updateDrops(): void {
     for (let i = this.drops.length - 1; i >= 0; i -= 1) {
       const drop = this.drops[i];
-      const picked = Phaser.Math.Distance.Between(drop.body.x, drop.body.y, this.player.x, this.player.y) <= 13;
+      const distance = Phaser.Math.Distance.Between(drop.body.x, drop.body.y, this.player.x, this.player.y);
+      if (distance <= this.pickupRadius) {
+        const angle = Phaser.Math.Angle.Between(drop.body.x, drop.body.y, this.player.x, this.player.y);
+        drop.body.x += Math.cos(angle) * (this.pickupMagnetSpeed / 60);
+        drop.body.y += Math.sin(angle) * (this.pickupMagnetSpeed / 60);
+      }
+
+      const picked = Phaser.Math.Distance.Between(drop.body.x, drop.body.y, this.player.x, this.player.y) <= 20;
       if (!picked) {
         continue;
       }
@@ -671,11 +728,29 @@ export class NightScene extends Phaser.Scene {
   }
 
   private refreshHud(): void {
-    this.statsText.setText(`HP ${this.playerHp} | Kills ${this.kills} | Energy ${this.loot.energy}`);
+    const hpRatio = Phaser.Math.Clamp(this.playerHp / this.maxPlayerHp, 0, 1);
+    this.hpBarBg.fillAlpha = hpRatio > 0.3 ? 1 : 0.85;
+    this.hpBarFill.width = 220 * hpRatio;
+    this.hpBarFill.fillColor = hpRatio > 0.6 ? 0x6ee7b7 : hpRatio > 0.3 ? 0xfbbf24 : 0xef4444;
+    this.hpBarLabel.setText(`生命 ${this.playerHp}/${this.maxPlayerHp}`);
+
+    const energyProgress = this.getUltimateCharge() / this.ultimateEnergyCost;
+    this.energyBarBg.fillAlpha = this.getUltimateBeans() > 0 ? 1 : 0.85;
+    this.energyBarFill.width = 220 * energyProgress;
+    this.energyBarLabel.setText(`能量 ${this.getUltimateCharge()}/${this.ultimateEnergyCost}  豆 ${this.getUltimateBeans()}`);
+    this.statsText.setText(`击杀 ${this.kills} | 大招消耗 1 豆`);
     this.lootText.setText([
-      `Ingredients ${this.loot.ingredients}`,
-      `Rare ${this.loot.rareIngredients}`,
+      `普通食材 ${this.loot.ingredients}`,
+      `稀有食材 ${this.loot.rareIngredients}`,
     ]);
+  }
+
+  private getUltimateBeans(): number {
+    return Math.floor(this.loot.energy / this.ultimateEnergyCost);
+  }
+
+  private getUltimateCharge(): number {
+    return this.loot.energy % this.ultimateEnergyCost;
   }
 
   private finishNight(wonByTime: boolean): void {
@@ -743,17 +818,21 @@ export class NightScene extends Phaser.Scene {
     const { width, height } = this.scale;
     const backdrop = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.45);
     const panel = this.add.rectangle(width / 2, height / 2, 430, 240, 0x111a2b, 0.95).setStrokeStyle(2, 0x6dd3ff);
-    const title = this.add.text(width / 2, height / 2 - 78, 'PAUSED', {
+    const title = this.add.text(width / 2, height / 2 - 90, '已暂停', {
       fontFamily: 'monospace',
       fontSize: '28px',
       color: '#f8f8f2',
     }).setOrigin(0.5);
-    const lines = this.add.text(width / 2, height / 2 - 20, 'Esc/P: Resume\nR: Restart Night\nQ: Settle and Continue', {
+    const lines = this.add.text(
+      width / 2,
+      height / 2 - 10,
+      '操作指南\nWASD/方向键: 移动\n鼠标: 瞄准\n按住左键: 连续射击\nSpace: 释放大招\n\nEsc/P: 继续\nR: 重开本夜\nQ: 直接结算',
+      {
       fontFamily: 'monospace',
-      fontSize: '16px',
+      fontSize: '15px',
       color: '#9cc0ff',
       align: 'center',
-      lineSpacing: 8,
+      lineSpacing: 6,
     }).setOrigin(0.5);
 
     const container = this.add.container(0, 0, [backdrop, panel, title, lines]);

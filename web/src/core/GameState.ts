@@ -1,5 +1,11 @@
 export type Phase = 'night' | 'day' | 'upgrade';
 
+export interface ShopState {
+  customerSeats: number;
+  chefStations: number;
+  waiters: number;
+}
+
 export interface PersistentState {
   day: number;
   gold: number;
@@ -7,6 +13,7 @@ export interface PersistentState {
   rareIngredients: number;
   energy: number;
   phase: Phase;
+  shop: ShopState;
 }
 
 const STORAGE_KEY = 'airship-burger-save-v1';
@@ -18,6 +25,11 @@ const defaultState: PersistentState = {
   rareIngredients: 0,
   energy: 0,
   phase: 'night',
+  shop: {
+    customerSeats: 2,
+    chefStations: 1,
+    waiters: 1,
+  },
 };
 
 class GameState {
@@ -67,6 +79,16 @@ class GameState {
     this.state.energy = 0;
     this.state.phase = 'night';
     this.save();
+  }
+
+  upgradeShop(type: keyof ShopState, cost: number): boolean {
+    if (this.state.gold < cost) {
+      return false;
+    }
+    this.state.gold -= cost;
+    this.state.shop[type] += 1;
+    this.save();
+    return true;
   }
 
   private load(): void {
