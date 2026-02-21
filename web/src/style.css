@@ -1,0 +1,28 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0f1a;
+  --panel: #1a2333;
+  --ink: #f8f8f2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 20% 10%, #18233a 0%, var(--bg) 50%, #05070d 100%);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+  margin: 0 auto;
+}

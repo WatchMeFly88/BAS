@@ -1,0 +1,60 @@
+0 verbose cli /opt/homebrew/Cellar/node/23.11.0/bin/node /opt/homebrew/bin/npm
+1 info using npm@10.9.2
+2 info using node@v23.11.0
+3 silly config load:file:/opt/homebrew/lib/node_modules/npm/npmrc
+4 silly config load:file:/Users/lishurui/Battle-airship-shop/web/.npmrc
+5 silly config load:file:/opt/homebrew/etc/npmrc
+6 verbose title npm install
+7 verbose argv "install"
+8 verbose logfile logs-max:10 dir:/Users/lishurui/Battle-airship-shop/web/.npm-cache/_logs/2026-02-21T03_55_22_526Z-
+9 verbose logfile /Users/lishurui/Battle-airship-shop/web/.npm-cache/_logs/2026-02-21T03_55_22_526Z-debug-0.log
+10 silly logfile done cleaning log files
+11 silly packumentCache heap:4345298944 maxSize:1086324736 maxEntrySize:543162368
+12 http fetch GET https://registry.npmjs.org/npm attempt 1 failed with ENOTFOUND
+13 silly idealTree buildDeps
+14 silly fetch manifest phaser@^3.90.0
+15 silly packumentCache full:https://registry.npmjs.org/phaser cache-miss
+16 http fetch GET https://registry.npmjs.org/phaser attempt 1 failed with ENOTFOUND
+17 http fetch GET https://registry.npmjs.org/npm attempt 2 failed with ENOTFOUND
+18 http fetch GET https://registry.npmjs.org/phaser attempt 2 failed with ENOTFOUND
+19 http fetch GET https://registry.npmjs.org/npm attempt 3 failed with ENOTFOUND
+20 http fetch GET https://registry.npmjs.org/phaser attempt 3 failed with ENOTFOUND
+21 silly fetch manifest typescript@^5.9.2
+22 silly packumentCache full:https://registry.npmjs.org/typescript cache-miss
+23 http fetch GET https://registry.npmjs.org/typescript attempt 1 failed with ENOTFOUND
+24 http fetch GET https://registry.npmjs.org/typescript attempt 2 failed with ENOTFOUND
+25 http fetch GET https://registry.npmjs.org/typescript attempt 3 failed with ENOTFOUND
+26 silly fetch manifest vite@^7.1.2
+27 silly packumentCache full:https://registry.npmjs.org/vite cache-miss
+28 http fetch GET https://registry.npmjs.org/vite attempt 1 failed with ENOTFOUND
+29 http fetch GET https://registry.npmjs.org/vite attempt 2 failed with ENOTFOUND
+30 http fetch GET https://registry.npmjs.org/vite attempt 3 failed with ENOTFOUND
+31 silly placeDep ROOT phaser@ OK for: airship-burger-web@0.1.0 want: ^3.90.0
+32 silly placeDep ROOT typescript@ OK for: airship-burger-web@0.1.0 want: ^5.9.2
+33 silly placeDep ROOT vite@ OK for: airship-burger-web@0.1.0 want: ^7.1.2
+34 verbose type system
+35 verbose stack FetchError: request to https://registry.npmjs.org/phaser failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org
+35 verbose stack     at ClientRequest.<anonymous> (/opt/homebrew/lib/node_modules/npm/node_modules/minipass-fetch/lib/index.js:130:14)
+35 verbose stack     at ClientRequest.emit (node:events:507:28)
+35 verbose stack     at emitErrorEvent (node:_http_client:104:11)
+35 verbose stack     at _destroy (node:_http_client:898:9)
+35 verbose stack     at onSocketNT (node:_http_client:918:5)
+35 verbose stack     at process.processTicksAndRejections (node:internal/process/task_queues:91:21)
+36 error code ENOTFOUND
+37 error syscall getaddrinfo
+38 error errno ENOTFOUND
+39 error network request to https://registry.npmjs.org/phaser failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org
+40 error network This is a problem related to network connectivity.
+40 error network In most cases you are behind a proxy or have bad network settings.
+40 error network
+40 error network If you are behind a proxy, please make sure that the
+40 error network 'proxy' config is set properly.  See: 'npm help config'
+41 silly unfinished npm timer reify 1771646122805
+42 silly unfinished npm timer reify:loadTrees 1771646122806
+43 verbose cwd /Users/lishurui/Battle-airship-shop/web
+44 verbose os Darwin 24.6.0
+45 verbose node v23.11.0
+46 verbose npm  v10.9.2
+47 verbose exit 1
+48 verbose code 1
+49 error A complete log of this run can be found in: /Users/lishurui/Battle-airship-shop/web/.npm-cache/_logs/2026-02-21T03_55_22_526Z-debug-0.log
