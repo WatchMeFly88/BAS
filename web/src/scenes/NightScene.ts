@@ -16,7 +16,7 @@ interface VenomOrb {
 }
 
 interface EnemyType {
-  id: 'biter' | 'spitter' | 'elite';
+  id: 'biter' | 'spitter' | 'elite' | 'rayelite';
   color: number;
   radius: number;
   hp: number;
@@ -30,9 +30,14 @@ interface Enemy {
   type: EnemyType;
   hp: number;
   nextShotAt: number;
+  chargingUntil: number;
+  shotTargetX: number;
+  shotTargetY: number;
+  aimLine?: Phaser.GameObjects.Line;
+  aimTween?: Phaser.Tweens.Tween;
 }
 
-type DropType = 'gold' | 'ingredient' | 'rare' | 'energy';
+type DropType = 'ingredient' | 'rare' | 'energy';
 
 interface Drop {
   body: Phaser.GameObjects.Arc;
@@ -41,9 +46,10 @@ interface Drop {
 }
 
 const ENEMY_TYPES: EnemyType[] = [
-  { id: 'biter', color: 0xf25f5c, radius: 7, hp: 2, speed: 70, touchDamage: 8, weight: 62 },
-  { id: 'spitter', color: 0x7fb069, radius: 8, hp: 3, speed: 50, touchDamage: 11, weight: 28 },
-  { id: 'elite', color: 0xff8c42, radius: 11, hp: 8, speed: 42, touchDamage: 18, weight: 10 },
+  { id: 'biter', color: 0xf25f5c, radius: 7, hp: 2, speed: 70, touchDamage: 8, weight: 56 },
+  { id: 'spitter', color: 0x7fb069, radius: 8, hp: 3, speed: 50, touchDamage: 11, weight: 26 },
+  { id: 'elite', color: 0xff8c42, radius: 11, hp: 8, speed: 42, touchDamage: 18, weight: 12 },
+  { id: 'rayelite', color: 0x48cae4, radius: 10, hp: 9, speed: 40, touchDamage: 15, weight: 6 },
 ];
 
 export class NightScene extends Phaser.Scene {
@@ -54,12 +60,14 @@ export class NightScene extends Phaser.Scene {
     s: Phaser.Input.Keyboard.Key;
     d: Phaser.Input.Keyboard.Key;
     space: Phaser.Input.Keyboard.Key;
+    pause: Phaser.Input.Keyboard.Key;
   };
   private player!: Phaser.GameObjects.Rectangle;
   private pointerMarker!: Phaser.GameObjects.Arc;
   private timerText!: Phaser.GameObjects.Text;
   private statsText!: Phaser.GameObjects.Text;
   private lootText!: Phaser.GameObjects.Text;
+  private pauseMenu!: Phaser.GameObjects.Container;
 
   private bullets: Bullet[] = [];
   private venomOrbs: VenomOrb[] = [];
@@ -68,17 +76,19 @@ export class NightScene extends Phaser.Scene {
 
   private readonly bulletSpeed = 420;
   private readonly fireIntervalMs = 110;
-  private readonly spawnIntervalMs = 650;
+  private readonly nightDurationSec = 45;
   private readonly touchCooldownMs = 500;
   private readonly ultimateEnergyCost = 25;
   private lastShotAt = 0;
   private lastTouchedAt = -9999;
-  private leftTime = 30;
+  private leftTime = 45;
   private ended = false;
+  private isPaused = false;
+  private spawnElapsedMs = 0;
+  private spawnAccumulatorMs = 0;
 
   private playerHp = 100;
   private kills = 0;
-  private score = 0;
   private loot = {
     gold: 0,
     ingredients: 0,
@@ -91,11 +101,10 @@ export class NightScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.leftTime = 30;
+    this.leftTime = this.nightDurationSec;
     this.ended = false;
     this.playerHp = 100;
     this.kills = 0;
-    this.score = 0;
     this.lastShotAt = 0;
     this.lastTouchedAt = -9999;
     this.bullets = [];
@@ -108,10 +117,13 @@ export class NightScene extends Phaser.Scene {
       rareIngredients: 0,
       energy: 0,
     };
+    this.isPaused = false;
+    this.spawnElapsedMs = 0;
+    this.spawnAccumulatorMs = 0;
 
     const { width, height } = this.scale;
     this.add.text(16, 12, `Night ${gameState.snapshot.day}`, { fontFamily: 'monospace', fontSize: '18px', color: '#f4e9ff' });
-    this.add.text(16, 34, 'WASD/Arrow move | LMB fire | Mouse aim | Space ultimate | Enter settle', {
+    this.add.text(16, 34, 'WASD/Arrow move | LMB fire | Mouse aim | Space ultimate | Enter settle | Esc/P pause', {
       fontFamily: 'monospace',
       fontSize: '12px',
       color: '#9cc0ff',
@@ -146,9 +158,31 @@ export class NightScene extends Phaser.Scene {
       s: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.S),
       d: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
       space: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE),
+      pause: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.P),
     };
 
+    this.pauseMenu = this.createPauseMenu();
+
     this.input.keyboard?.on('keydown-ENTER', () => {
+      if (this.isPaused) {
+        return;
+      }
+      this.finishNight(true);
+    });
+    this.input.keyboard?.on('keydown-ESC', () => this.togglePause());
+    this.input.keyboard?.on('keydown-P', () => this.togglePause());
+    this.input.keyboard?.on('keydown-R', () => {
+      if (!this.isPaused) {
+        return;
+      }
+      this.setGamePaused(false);
+      this.scene.restart();
+    });
+    this.input.keyboard?.on('keydown-Q', () => {
+      if (!this.isPaused) {
+        return;
+      }
+      this.setGamePaused(false);
       this.finishNight(true);
     });
 
@@ -167,25 +201,19 @@ export class NightScene extends Phaser.Scene {
       },
     });
 
-    this.time.addEvent({
-      delay: this.spawnIntervalMs,
-      loop: true,
-      callback: () => {
-        if (!this.ended) {
-          this.spawnEnemy();
-        }
-      },
-    });
-
     this.refreshHud();
   }
 
   update(_time: number, delta: number): void {
-    if (this.ended) {
+    if (this.ended || this.isPaused) {
       return;
     }
 
     const dt = delta / 1000;
+    this.spawnElapsedMs += delta;
+    this.spawnAccumulatorMs += delta;
+    this.trySpawnEnemies();
+
     this.updatePlayer(dt);
     this.tryShoot();
     this.tryUltimate();
@@ -194,6 +222,24 @@ export class NightScene extends Phaser.Scene {
     this.updateVenomOrbs(dt);
     this.updateDrops();
     this.refreshHud();
+  }
+
+  private trySpawnEnemies(): void {
+    const interval = this.getSpawnIntervalMs();
+    while (this.spawnAccumulatorMs >= interval) {
+      this.spawnAccumulatorMs -= interval;
+      this.spawnEnemy();
+    }
+  }
+
+  private getSpawnIntervalMs(): number {
+    if (this.spawnElapsedMs < 15_000) {
+      return 900;
+    }
+    if (this.spawnElapsedMs < 30_000) {
+      return 700;
+    }
+    return 520;
   }
 
   private updatePlayer(dt: number): void {
@@ -303,7 +349,7 @@ export class NightScene extends Phaser.Scene {
       const distance = Phaser.Math.Distance.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y);
       const angle = Phaser.Math.Angle.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y);
 
-      if (enemy.type.id === 'spitter' && distance < 155) {
+      if ((enemy.type.id === 'spitter' || enemy.type.id === 'rayelite') && distance < 155) {
         enemy.body.x -= Math.cos(angle) * enemy.type.speed * 0.6 * dt;
         enemy.body.y -= Math.sin(angle) * enemy.type.speed * 0.6 * dt;
       } else {
@@ -312,8 +358,26 @@ export class NightScene extends Phaser.Scene {
       }
 
       if (enemy.type.id === 'spitter' && this.time.now >= enemy.nextShotAt) {
-        this.spawnVenom(enemy);
-        enemy.nextShotAt = this.time.now + Phaser.Math.Between(900, 1400);
+        this.fireSpitterShot(enemy);
+        enemy.nextShotAt = this.time.now + Phaser.Math.Between(1100, 1500);
+      }
+
+      if (enemy.type.id !== 'rayelite') {
+        continue;
+      }
+
+      if (enemy.chargingUntil > 0) {
+        this.refreshAimLine(enemy);
+        if (this.time.now >= enemy.chargingUntil) {
+          this.fireRayBeam(enemy);
+          enemy.chargingUntil = 0;
+          enemy.nextShotAt = this.time.now + Phaser.Math.Between(1600, 2200);
+        }
+        continue;
+      }
+
+      if (this.time.now >= enemy.nextShotAt) {
+        this.beginRayCharge(enemy);
       }
     }
 
@@ -321,11 +385,21 @@ export class NightScene extends Phaser.Scene {
       (enemy) => Phaser.Math.Distance.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y) <= enemy.type.radius + 9,
     );
     if (touching && this.time.now - this.lastTouchedAt >= this.touchCooldownMs) {
+      let repelX = 0;
+      let repelY = 0;
       const contactDamage = this.enemies.reduce((sum, enemy) => {
         const hit = Phaser.Math.Distance.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y) <= enemy.type.radius + 9;
-        return sum + (hit ? enemy.type.touchDamage : 0);
+        if (!hit) {
+          return sum;
+        }
+
+        const awayAngle = Phaser.Math.Angle.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y);
+        repelX += Math.cos(awayAngle);
+        repelY += Math.sin(awayAngle);
+        return sum + enemy.type.touchDamage;
       }, 0);
       this.applyDamage(Math.max(1, Math.floor(contactDamage * 0.4)));
+      this.knockbackPlayer(repelX, repelY, 28);
       this.lastTouchedAt = this.time.now;
     }
   }
@@ -381,7 +455,7 @@ export class NightScene extends Phaser.Scene {
     }
   }
 
-  private spawnVenom(enemy: Enemy): void {
+  private fireSpitterShot(enemy: Enemy): void {
     const angle = Phaser.Math.Angle.Between(enemy.body.x, enemy.body.y, this.player.x, this.player.y);
     const speed = 200;
     const orbBody = this.add.circle(enemy.body.x, enemy.body.y, 3.3, 0x70e000).setDepth(2);
@@ -389,8 +463,74 @@ export class NightScene extends Phaser.Scene {
       body: orbBody,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      damage: Phaser.Math.Between(4, 7),
+      damage: Phaser.Math.Between(3, 5),
     });
+  }
+
+  private beginRayCharge(enemy: Enemy): void {
+    enemy.shotTargetX = this.player.x;
+    enemy.shotTargetY = this.player.y;
+    enemy.chargingUntil = this.time.now + 700;
+    enemy.aimLine?.destroy();
+    enemy.aimLine = this.add
+      .line(enemy.body.x, enemy.body.y, 0, 0, enemy.shotTargetX - enemy.body.x, enemy.shotTargetY - enemy.body.y, 0x48cae4)
+      .setOrigin(0, 0)
+      .setAlpha(0.75);
+    enemy.aimTween?.stop();
+    enemy.aimTween = this.tweens.add({
+      targets: enemy.aimLine,
+      alpha: 0.2,
+      duration: 140,
+      yoyo: true,
+      repeat: -1,
+    });
+    this.refreshAimLine(enemy);
+  }
+
+  private fireRayBeam(enemy: Enemy): void {
+    const x1 = enemy.body.x;
+    const y1 = enemy.body.y;
+    const x2 = enemy.shotTargetX;
+    const y2 = enemy.shotTargetY;
+    const beam = this.add.line(x1, y1, 0, 0, x2 - x1, y2 - y1, 0x90e0ef).setOrigin(0, 0).setLineWidth(3, 3).setAlpha(0.9);
+    this.tweens.add({
+      targets: beam,
+      alpha: 0.1,
+      duration: 90,
+      onComplete: () => beam.destroy(),
+    });
+
+    const distToBeam = this.distancePointToSegment(this.player.x, this.player.y, x1, y1, x2, y2);
+    if (distToBeam <= 10) {
+      this.applyDamage(10);
+    }
+
+    enemy.aimTween?.stop();
+    enemy.aimTween = undefined;
+    enemy.aimLine?.destroy();
+    enemy.aimLine = undefined;
+  }
+
+  private distancePointToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) {
+      return Phaser.Math.Distance.Between(px, py, x1, y1);
+    }
+
+    const t = Phaser.Math.Clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+    const projX = x1 + t * dx;
+    const projY = y1 + t * dy;
+    return Phaser.Math.Distance.Between(px, py, projX, projY);
+  }
+
+  private refreshAimLine(enemy: Enemy): void {
+    if (!enemy.aimLine) {
+      return;
+    }
+    enemy.aimLine.setPosition(enemy.body.x, enemy.body.y);
+    enemy.aimLine.setTo(0, 0, enemy.shotTargetX - enemy.body.x, enemy.shotTargetY - enemy.body.y);
   }
 
   private updateDrops(): void {
@@ -401,9 +541,7 @@ export class NightScene extends Phaser.Scene {
         continue;
       }
 
-      if (drop.type === 'gold') {
-        this.loot.gold += drop.amount;
-      } else if (drop.type === 'ingredient') {
+      if (drop.type === 'ingredient') {
         this.loot.ingredients += drop.amount;
       } else if (drop.type === 'rare') {
         this.loot.rareIngredients += drop.amount;
@@ -443,18 +581,22 @@ export class NightScene extends Phaser.Scene {
       body,
       type,
       hp: Math.max(1, Math.floor(type.hp * dayScale)),
-      nextShotAt: this.time.now + Phaser.Math.Between(500, 1200),
+      nextShotAt: this.time.now + Phaser.Math.Between(600, 1400),
+      chargingUntil: 0,
+      shotTargetX: x,
+      shotTargetY: y,
+      aimTween: undefined,
     });
   }
 
   private rollEnemyType(): EnemyType {
-    const elapsed = 30 - this.leftTime;
+    const elapsed = this.nightDurationSec - this.leftTime;
     const shift = Math.min(16, elapsed * 0.9);
     const dynamicWeights = ENEMY_TYPES.map((type) => {
       if (type.id === 'elite') {
         return type.weight + shift;
       }
-      if (type.id === 'spitter') {
+      if (type.id === 'spitter' || type.id === 'rayelite') {
         return type.weight + shift * 0.5;
       }
       return Math.max(20, type.weight - shift);
@@ -474,8 +616,10 @@ export class NightScene extends Phaser.Scene {
   private killEnemyAt(index: number): void {
     const enemy = this.enemies[index];
     this.kills += 1;
-    this.score += enemy.type.id === 'elite' ? 20 : enemy.type.id === 'spitter' ? 8 : 5;
     this.spawnDrop(enemy);
+    enemy.aimTween?.stop();
+    enemy.aimTween = undefined;
+    enemy.aimLine?.destroy();
     enemy.body.destroy();
     this.enemies.splice(index, 1);
   }
@@ -485,27 +629,50 @@ export class NightScene extends Phaser.Scene {
     const x = enemy.body.x;
     const y = enemy.body.y;
 
-    if (enemy.type.id === 'elite' && roll <= 45) {
-      this.drops.push({ body: this.add.circle(x, y, 4, 0xf28482), type: 'rare', amount: 1 });
+    if (enemy.type.id === 'biter') {
+      if (roll <= 70) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x90be6d), type: 'ingredient', amount: 1 });
+        return;
+      }
+      if (roll <= 90) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x43aa8b), type: 'energy', amount: Phaser.Math.Between(1, 2) });
+      }
       return;
     }
-    if (roll <= 55) {
-      this.drops.push({ body: this.add.circle(x, y, 3.5, 0xf6bd60), type: 'gold', amount: Phaser.Math.Between(2, 5) });
+
+    if (enemy.type.id === 'spitter') {
+      if (roll <= 55) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x43aa8b), type: 'energy', amount: Phaser.Math.Between(2, 4) });
+        return;
+      }
+      if (roll <= 85) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x90be6d), type: 'ingredient', amount: 1 });
+        return;
+      }
+      if (roll <= 92) {
+        this.drops.push({ body: this.add.circle(x, y, 4, 0xf28482), type: 'rare', amount: 1 });
+      }
       return;
     }
-    if (roll <= 80) {
-      this.drops.push({ body: this.add.circle(x, y, 3.2, 0x90be6d), type: 'ingredient', amount: 1 });
-      return;
-    }
-    if (roll <= 96) {
-      this.drops.push({ body: this.add.circle(x, y, 3.2, 0x43aa8b), type: 'energy', amount: Phaser.Math.Between(2, 4) });
+
+    if (enemy.type.id === 'elite' || enemy.type.id === 'rayelite') {
+      if (roll <= 40) {
+        this.drops.push({ body: this.add.circle(x, y, 4, 0xf28482), type: 'rare', amount: 1 });
+        return;
+      }
+      if (roll <= 78) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x90be6d), type: 'ingredient', amount: Phaser.Math.Between(1, 2) });
+        return;
+      }
+      if (roll <= 96) {
+        this.drops.push({ body: this.add.circle(x, y, 3.2, 0x43aa8b), type: 'energy', amount: Phaser.Math.Between(3, 5) });
+      }
     }
   }
 
   private refreshHud(): void {
-    this.statsText.setText(`HP ${this.playerHp} | Kills ${this.kills} | Score ${this.score} | Energy ${this.loot.energy}`);
+    this.statsText.setText(`HP ${this.playerHp} | Kills ${this.kills} | Energy ${this.loot.energy}`);
     this.lootText.setText([
-      `Gold ${this.loot.gold}`,
       `Ingredients ${this.loot.ingredients}`,
       `Rare ${this.loot.rareIngredients}`,
     ]);
@@ -516,10 +683,18 @@ export class NightScene extends Phaser.Scene {
       return;
     }
     this.ended = true;
+    this.setGamePaused(false);
+
+    for (const enemy of this.enemies) {
+      enemy.aimTween?.stop();
+      enemy.aimTween = undefined;
+      enemy.aimLine?.destroy();
+      enemy.aimLine = undefined;
+    }
 
     const failScale = wonByTime ? 1 : 0.55;
     const finalLoot = {
-      gold: Math.floor(this.loot.gold * failScale),
+      gold: 0,
       ingredients: Math.floor(this.loot.ingredients * failScale),
       rareIngredients: Math.floor(this.loot.rareIngredients * failScale),
       energy: Math.floor(this.loot.energy * failScale),
@@ -530,10 +705,60 @@ export class NightScene extends Phaser.Scene {
       wonByTime,
       day: gameState.snapshot.day,
       kills: this.kills,
-      score: this.score,
       hpLeft: this.playerHp,
       loot: finalLoot,
       failScale,
     });
+  }
+
+  private togglePause(): void {
+    if (this.ended) {
+      return;
+    }
+    this.setGamePaused(!this.isPaused);
+  }
+
+  private setGamePaused(paused: boolean): void {
+    this.isPaused = paused;
+    this.time.timeScale = paused ? 0 : 1;
+    this.tweens.timeScale = paused ? 0 : 1;
+    if (this.pauseMenu) {
+      this.pauseMenu.setVisible(paused);
+    }
+  }
+
+  private knockbackPlayer(repelX: number, repelY: number, force: number): void {
+    const len = Math.hypot(repelX, repelY);
+    if (len <= 0.001) {
+      return;
+    }
+
+    this.player.x += (repelX / len) * force;
+    this.player.y += (repelY / len) * force;
+    this.player.x = Phaser.Math.Clamp(this.player.x, 16, this.scale.width - 16);
+    this.player.y = Phaser.Math.Clamp(this.player.y, 16, this.scale.height - 16);
+  }
+
+  private createPauseMenu(): Phaser.GameObjects.Container {
+    const { width, height } = this.scale;
+    const backdrop = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.45);
+    const panel = this.add.rectangle(width / 2, height / 2, 430, 240, 0x111a2b, 0.95).setStrokeStyle(2, 0x6dd3ff);
+    const title = this.add.text(width / 2, height / 2 - 78, 'PAUSED', {
+      fontFamily: 'monospace',
+      fontSize: '28px',
+      color: '#f8f8f2',
+    }).setOrigin(0.5);
+    const lines = this.add.text(width / 2, height / 2 - 20, 'Esc/P: Resume\nR: Restart Night\nQ: Settle and Continue', {
+      fontFamily: 'monospace',
+      fontSize: '16px',
+      color: '#9cc0ff',
+      align: 'center',
+      lineSpacing: 8,
+    }).setOrigin(0.5);
+
+    const container = this.add.container(0, 0, [backdrop, panel, title, lines]);
+    container.setDepth(20);
+    container.setVisible(false);
+    return container;
   }
 }

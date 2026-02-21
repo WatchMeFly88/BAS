@@ -4,7 +4,6 @@ interface NightResultPayload {
   wonByTime: boolean;
   day: number;
   kills: number;
-  score: number;
   hpLeft: number;
   loot: {
     gold: number;
@@ -34,13 +33,13 @@ export class NightResultScene extends Phaser.Scene {
       color: data.wonByTime ? '#c9ffcb' : '#ff9b9b',
     }).setOrigin(0.5);
 
-    this.add.text(width / 2, 178, `Kills ${data.kills}   Score ${data.score}   HP Left ${data.hpLeft}`, {
+    this.add.text(width / 2, 178, `Kills ${data.kills}   HP Left ${data.hpLeft}`, {
       fontFamily: 'monospace',
       fontSize: '16px',
       color: '#f8f8f2',
     }).setOrigin(0.5);
 
-    this.add.text(width / 2, 220, `Loot  Gold ${data.loot.gold} | Ingredients ${data.loot.ingredients} | Rare ${data.loot.rareIngredients} | Energy ${data.loot.energy}`, {
+    this.add.text(width / 2, 220, `Loot  Ingredients ${data.loot.ingredients} | Rare ${data.loot.rareIngredients} | Energy ${data.loot.energy}`, {
       fontFamily: 'monospace',
       fontSize: '15px',
       color: '#ffd166',
